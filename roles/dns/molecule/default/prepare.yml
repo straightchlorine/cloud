@@ -15,7 +15,7 @@
       loop: [/etc/pihole, /var/tmp/molecule-ftl]
 
     - name: Create a pihole.toml as a restored Teleporter archive leaves it
-      # The 3B+ archive carries a plain "80", which the installer-era pattern "80o,..." did not match.
+      # A restored archive can carry a plain "80", which web_port.yml must replace like the installer's "80o,...".
       ansible.builtin.copy:
         content: |
           [dns]
@@ -47,7 +47,7 @@
         dest: /usr/local/bin/pihole
         mode: "0755"
 
-    - name: Create its gravity database
+    - name: Create the gravity database of the installed Pi-hole
       ansible.builtin.copy:
         content: ""
         dest: /etc/pihole/gravity.db

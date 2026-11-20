@@ -1,7 +1,7 @@
 ---
 - name: Authorize the backup supervisor's read-only pull key
-  # The forced command makes the key sftp-only and read-only, but sftp-server reads whatever dns_backup_owner can,
-  # so the supervisor's sshfs mount (not this key) is what limits the pull to dns_backup_dir.
+  # The forced command makes the key sftp-only and read-only, but sftp-server can still read anything
+  # dns_backup_owner can read. The key therefore is not limited to dns_backup_dir.
   ansible.posix.authorized_key:
     user: "{{ dns_backup_owner }}"
     key: "{{ dns_backup_pull_pubkey }}"

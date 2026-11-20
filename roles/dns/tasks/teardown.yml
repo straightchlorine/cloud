@@ -78,8 +78,8 @@
   failed_when: false
 
 - name: Remove the Pi-hole checkouts from the system git safe.directory list
-  # Not community.general.git_config: its state=absent unsets every safe.directory entry, while the value pattern
-  # here keeps the others. rc 5 means no entry matched.
+  # community.general.git_config with state=absent would unset every safe.directory entry.
+  # The value pattern removes only the Pi-hole entries, and rc 5 means none matched.
   ansible.builtin.command:  # noqa: command-instead-of-module
     argv: [git, config, --system, --unset-all, safe.directory, '^(/etc/\.pihole|/var/www/html/admin)$']
   become: true

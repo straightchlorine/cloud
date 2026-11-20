@@ -1,5 +1,5 @@
 ---
-# One case of the install decision. Each key is mapped so an absent one falls back to the role default.
+# One case of the install decision. A case sets only the keys it changes; the defaults below mirror the role defaults.
 - name: "Decide for case {{ molecule_case.id }}"
   ansible.builtin.include_role:
     name: dns

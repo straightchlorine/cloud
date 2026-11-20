@@ -1,5 +1,5 @@
 ---
-- name: Include common package management
+- name: Install the supervisor packages
   ansible.builtin.include_role:
     name: common
     tasks_from: packages

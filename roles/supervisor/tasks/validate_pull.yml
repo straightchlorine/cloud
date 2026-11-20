@@ -12,8 +12,9 @@
       - supervisor_pull.source_max_age_hours >= 1
       - supervisor_pull.job is defined and supervisor_pull.job is mapping
     fail_msg: >-
-      supervisor_pulls[{{ supervisor_pull.name | default('?') }}]: needs name (lowercase, digits, hyphen), host,
-      user, an absolute plain remote_path, integer source_max_age_hours >= 1 and a job mapping
+      supervisor_pulls[{{ supervisor_pull.name if supervisor_pull.name is defined else '?' }}]:
+      needs name (lowercase, digits, hyphen), host, user, an absolute plain remote_path,
+      integer source_max_age_hours >= 1 and a job mapping
     quiet: true
 
 - name: Check the optional ssh port
@@ -37,7 +38,7 @@
     quiet: true
 
 - name: Check the job leaves the pulled data to the role
-  # A pull job's snapshot host and tags default to the Wyse's own, which would file the pulled host's data under it.
+  # A pull job's snapshot host and tags default to this host's own, which would file the pulled host's data under it.
   ansible.builtin.assert:
     that:
       - supervisor_pull.job.host is defined
@@ -62,7 +63,7 @@
 - name: Derive the job
   ansible.builtin.include_tasks: pull_facts.yml
 
-- name: Validate the derived restic job the way a stack role's pre-validation does
+- name: Validate the derived restic job
   ansible.builtin.include_role:
     name: restic
     tasks_from: validate_job

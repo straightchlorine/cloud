@@ -6,7 +6,6 @@
     # pihole_exporter_teardown.yml deletes the ufw rule this source produces.
     prometheus_exporters_firewall_source: "192.168.0.0/16"
   tasks:
-    # Binary downloads and service starts cannot run in a container.
     # The site play applies common first; the unit template reads its defaults and the tasks notify its handlers.
     - name: Load the common role as the site play does
       ansible.builtin.include_role:
@@ -14,6 +13,7 @@
         tasks_from: network_facts
         public: true
 
+    # Binary downloads and service starts cannot run in a container.
     - name: Run common_setup
       ansible.builtin.include_role:
         name: prometheus-exporters

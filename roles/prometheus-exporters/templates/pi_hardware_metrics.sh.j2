@@ -53,8 +53,7 @@ vc() {
         done
     fi
 
-    # The superblock's error count survives reboots and only a fsck clears it, so any value above 0 means the
-    # storage returned bad data at some point; a failing SD card shows up here before files go missing.
+    # The superblock's error count survives reboots until fsck clears it, so a value above 0 means ext4 hit an error.
     echo "# HELP hw_filesystem_errors Errors ext4 has recorded on the filesystem."
     echo "# TYPE hw_filesystem_errors gauge"
     for count in /sys/fs/ext4/*/errors_count; do

@@ -31,8 +31,8 @@ while read -r name path hours; do
     fi
     # A listing without a year means the current year, unless that puts the file in the future.
     ((ts > now + 86400)) && ts=$(date -d "$stamp last year" +%s)
-    # ponytail: the listing has no time zone, so it is read in this host's zone; limits of 24 h or more absorb
-    # the offset. Compare against restic's own snapshot time if a tighter limit is ever needed.
+    # The listing has no time zone, so it is read in this host's zone. Limits of 24 h or more absorb the offset.
+    # A tighter limit would need restic's own snapshot time instead of the file date.
     age=$(((now - ts) / 3600))
     ((age > hours)) && problems+=("$name: newest snapshot is $age h old (limit $hours h)")
 done <"$conf"

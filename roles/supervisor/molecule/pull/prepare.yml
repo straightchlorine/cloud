@@ -36,7 +36,8 @@
         creates: /root/molecule-pull-key
 
     - name: Move sshd off port 22
-      # The container shares the host's network namespace and an unprivileged user cannot bind port 22.
+      # The container shares the host's network, and rootless podman runs its root as an unprivileged host user.
+      # That user cannot bind a port below 1024, so sshd listens on molecule_ssh_port.
       ansible.builtin.copy:
         content: "Port {{ molecule_ssh_port }}\nListenAddress 127.0.0.1\n"
         dest: /etc/ssh/sshd_config.d/molecule-port.conf

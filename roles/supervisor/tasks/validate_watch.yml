@@ -9,7 +9,7 @@
       - supervisor_watch_entry.max_age_hours is defined and supervisor_watch_entry.max_age_hours is integer
       - supervisor_watch_entry.max_age_hours >= 24
     fail_msg: >-
-      supervisor_watch[{{ supervisor_watch_entry.name | default('?') }}]: needs name (lowercase, digits, hyphen),
-      an absolute plain repository path on the Storage Box and integer max_age_hours >= 24 (the listing carries
-      no year or time zone, so a tighter limit would flap)
+      supervisor_watch[{{ supervisor_watch_entry.name if supervisor_watch_entry.name is defined else '?' }}]:
+      needs name (lowercase, digits, hyphen), an absolute plain repository path on the Storage Box and integer
+      max_age_hours >= 24 (the listing carries no year or time zone, so a tighter limit would flap)
     quiet: true

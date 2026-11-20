@@ -38,7 +38,7 @@
       community.general.ufw:
         logging: "{{ firewall_logging }}"
 
-    - name: Allow SSH (always required)
+    - name: Allow SSH from any address
       community.general.ufw:
         rule: allow
         port: "22"
@@ -55,9 +55,8 @@
       loop: "{{ firewall_ssh_sources }}"
 
     - name: Remove the open SSH rules
-      # It comes after the source rules, so a source ufw refuses fails the play before the open rule is gone.
-      # An older deploy left two forms, "22" for any protocol and "22/tcp" (from a firewall_common_ports entry),
-      # and ufw treats them as different rules; deleting an absent one changes nothing.
+      # This runs after the source rules, so a source that ufw refuses fails the play while SSH is still open.
+      # ufw keeps "22" (any protocol) and "22/tcp" as separate rules, so both are deleted.
       community.general.ufw:
         rule: allow
         port: "22"

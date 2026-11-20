@@ -21,7 +21,7 @@
   tags: [validation]
 
 - name: Require a mount root that is a plain absolute path
-  # restic validates the job's sources against the same character set.
+  # The mount root becomes the restic job's source, and restic accepts only these characters in a source.
   ansible.builtin.assert:
     that: supervisor_pull_mount_root is match('^(/[A-Za-z0-9._@+-]+)+\\Z')
     fail_msg: "supervisor_pull_mount_root: needs an absolute path of letters, digits and . _ @ + -"
@@ -42,7 +42,7 @@
   loop: "{{ supervisor_pulls }}"
   loop_control:
     loop_var: supervisor_pull
-    label: "{{ supervisor_pull.name | default('?') }}"
+    label: "{{ supervisor_pull.name if supervisor_pull.name is defined else '?' }}"
   tags: [validation]
 
 - name: Validate each watched repository
@@ -50,5 +50,5 @@
   loop: "{{ supervisor_watch }}"
   loop_control:
     loop_var: supervisor_watch_entry
-    label: "{{ supervisor_watch_entry.name | default('?') }}"
+    label: "{{ supervisor_watch_entry.name if supervisor_watch_entry.name is defined else '?' }}"
   tags: [validation]

@@ -1,6 +1,6 @@
 ---
-# The installer falls back to alternate web ports when the default ones look busy, and a restored Teleporter archive
-# carries the old host's value (the 3B+ has a plain "80"), but the firewall, exporter and validation expect these.
+# The installer picks other web ports when 80 or 443 look busy, and a restored Teleporter archive carries the ports
+# of the host it came from. The firewall, exporter and validation expect the ports below.
 # The regexp takes any quoted value and skips the dns.port line, which has none.
 - name: Pin the web interface to ports 80/443
   ansible.builtin.lineinfile:

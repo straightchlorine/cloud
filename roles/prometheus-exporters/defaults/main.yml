@@ -14,6 +14,12 @@ prometheus_exporters_node_exporter_install_method: "binary" # 'binary' or 'packa
 prometheus_exporters_distro_node_exporter_packages:
   - prometheus-node-exporter
   - prometheus-node-exporter-collectors
+prometheus_exporters_distro_node_exporter_service: prometheus-node-exporter.service
+# The units this role installs; a process of the exporters account under any other unit is refused.
+prometheus_exporters_units:
+  - node-exporter.service
+  - pihole-exporter.service
+  - pi-hardware-metrics.service
 prometheus_exporters_node_exporter_binary_url: >-
   https://github.com/prometheus/node_exporter/releases/download/v{{
   prometheus_exporters_node_exporter_version }}/node_exporter-{{

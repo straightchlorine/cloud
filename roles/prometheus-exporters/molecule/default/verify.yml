@@ -110,7 +110,7 @@
         database: passwd
         key: prometheus
 
-    # prepare.yml installed Debian's exporter, whose account has another home and whose process held it.
+    # prepare.yml installs Debian's exporter, whose account has another home and whose process holds it.
     - name: Assert the distribution's exporter is gone and the account is the role's
       ansible.builtin.assert:
         that:
@@ -122,19 +122,14 @@
           account: {{ ansible_facts.getent_passwd.prometheus }}
         quiet: true
 
-    - name: Install a stand-in for one of the role's own exporters
-      ansible.builtin.copy:
-        content: "#!/bin/sh\nexec sleep 600\n"
-        dest: /opt/prometheus-exporters/bin/molecule-own-exporter
-        mode: "0755"
-
-    - name: Run the stand-in as the exporters account
+    # One of the role's units, with a child process that does not run from the role's directory, as the
+    # hardware-metrics script's helpers do.
+    - name: Run a stand-in for one of the role's units as the exporters account
       ansible.builtin.command:
-        argv: [systemd-run, --unit=molecule-own-exporter, --uid=prometheus,
-               /opt/prometheus-exporters/bin/molecule-own-exporter]
+        argv: [systemd-run, --unit=node-exporter, --uid=prometheus, /bin/sh, -c, "sleep 600 & wait"]
       changed_when: true
 
-    - name: Accept the role's own process
+    - name: Accept the role's unit and its child
       ansible.builtin.include_role:
         name: prometheus-exporters
         tasks_from: foreign_exporters
@@ -159,12 +154,12 @@
           ansible.builtin.assert:
             that:
               - "ansible_failed_result.msg is search('prometheus runs processes this role did not install')"
-              - "ansible_failed_result.msg is search('/bin/sleep 600')"
-              - "ansible_failed_result.msg is not search('molecule-own-exporter')"
+              - "ansible_failed_result.msg is search('molecule-foreign-exporter[.]service +/bin/sleep 600')"
+              - "ansible_failed_result.msg is not search('node-exporter.service')"
             fail_msg: "failed for another reason: {{ ansible_failed_result.msg }}"
             quiet: true
       always:
         - name: Stop the stand-in processes
           ansible.builtin.command:
-            argv: [systemctl, stop, molecule-foreign-exporter.service, molecule-own-exporter.service]
+            argv: [systemctl, stop, molecule-foreign-exporter.service, node-exporter.service]
           changed_when: true

@@ -1,15 +1,13 @@
 ---
-# Dell Wyse thin client (7 GB eMMC): the backup supervisor. It pulls the dns host's Teleporter export into
-# restic. It has no backup job of its own: everything on it is rebuilt by Ansible and its keys live in the vault.
-# Its legacy coordinator install is retired by playbooks/backup-teardown.yml.
+# Dell Wyse thin client (7 GB eMMC) that acts as the backup supervisor and pulls the dns host's Teleporter export.
+# It has no backup job of its own: Ansible rebuilds everything on it and its keys live in the vault.
+# playbooks/backup-teardown.yml removes the legacy coordinator install from it.
 device_role: backup
 device_type: debian
 prometheus_role: backup
 prometheus_exporters_node_exporter_enabled: true
-# The group default allows the exporter from the host's own subnet; the scraping Prometheus lives on another VLAN.
-prometheus_exporters_firewall_source: "{{ hostvars['debian-monitoring'].ansible_host }}"
 
-# Compressed RAM swap gives the restic jobs headroom on a 2 GB board without writing swap to the eMMC.
+# Compressed RAM swap takes the restic jobs' memory peaks before the slower swap partition on the eMMC is used.
 common_zram_enabled: true
 
 # The Wyse writes through a Storage Box sub-account of its own, so its key reaches only its own repositories.
@@ -19,21 +17,19 @@ restic_storage_host: "{{ vault_restic_storage_host_supervisor_wyse }}"
 restic_storage_user: "{{ vault_restic_storage_user_supervisor_wyse }}"
 restic_storage_key: "{{ vault_restic_storage_key_supervisor_wyse }}"
 
-# The repository is named after the host group it serves. A second DNS host would get dns-<pi model>.
-# `dns` is a new repository, so the first deploy needs -e restic_init_repository=true once; the old pi-dns
-# repository stays untouched until it is removed by hand.
+# A repository is named after the host group it serves. A second DNS host gets its own, named dns-<pi model>.
 supervisor_pulls:
   - name: dns
     host: "{{ hostvars['dns'].ansible_host }}"
     user: "{{ hostvars['dns'].dns_backup_owner }}"
     remote_path: "{{ hostvars['dns'].dns_backup_dir }}"
     key: "{{ vault_supervisor_dns_pull_key }}"
-    # Pinned from /etc/ssh/ssh_host_ed25519_key.pub on the Zero, so the mount refuses an impostor on its address.
+    # Pinned from /etc/ssh/ssh_host_ed25519_key.pub on the dns host, so the mount refuses an impostor on its address.
     known_hosts: >-
       {{ hostvars['dns'].ansible_host }}
       ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO+TxJmiI9oxp6mEMwmkTo16qNP5b3JCnd6XraeG4Cv+
-    # The export runs at 03:30. The pull at 04:00 is clear of the zero's 04:45 reboot window and of Pi-hole's own
-    # Sunday 04:33 gravity rebuild. The job refuses a source untouched for over a day plus slack.
+    # The pull starts after the dns export (dns_backup_schedule_hour and _minute) and before the dns reboot
+    # (common_auto_updates_reboot_time). The job refuses a source untouched for over a day plus slack.
     source_max_age_hours: 26
     job:
       # The path as the sub-account sees it (sftp, then pwd), not the main account's.
@@ -43,7 +39,7 @@ supervisor_pulls:
       timeout: 1h
       memory_max_mib: 512
       retention: { daily: 14, weekly: 8, monthly: 12, yearly: 3 }
-      # The snapshots belong to the Zero, not to this host.
+      # The snapshots are recorded under the dns host's name, not this host's.
       host: dns
       tags: [debian-13]
       max_age_hours: 30

@@ -39,8 +39,8 @@
   ansible.builtin.include_tasks: web_port.yml
 
 - name: Pin Pi-hole's built-in NTP off
-  # FTL's NTP server would compete with chrony for UDP 123 and its sync client sets the clock from the public pool,
-  # a second clock authority next to chrony's OPNsense upstream. Both are on by default and in a restored archive.
+  # FTL's NTP server would compete with chrony for UDP 123.
+  # Its sync client would set the clock from the public pool, a second clock source next to chrony.
   ansible.builtin.include_tasks: ntp_off.yml
   loop:
     - ntp.ipv4.active

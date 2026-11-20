@@ -13,7 +13,7 @@
 
 - name: Require the watchdog to read every watched repository
   # A stale or empty repository is what the watchdog reports, so it does not fail the deploy that installs it.
-  # A listing it cannot get or parse means a wrong key, host key or path, which only a redeploy fixes.
+  # A listing it cannot get or parse means a wrong key, host key or path, so the deploy fails.
   ansible.builtin.assert:
     that:
       - supervisor_watch_run.rc in [0, 1]

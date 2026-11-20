@@ -1,10 +1,21 @@
 ---
-# A host that ran another exporter before this role (a legacy setup, a distribution package) keeps processes under
-# the prometheus account. usermod then refuses to give the account this role's home, and the other exporter would
-# hold the port the role's binary needs.
+# Another exporter on the host, such as a distribution package, can keep processes under the exporters account.
+# usermod can then refuse to give the account this role's home, and that exporter holds the port the binary needs.
 - name: Read the installed packages
   ansible.builtin.package_facts:
     manager: auto
+
+- name: Stop the distribution's node exporter before purging it
+  # Package scripts do not always stop it (an image's policy-rc.d forbids it), and a process left running keeps
+  # the account and the port.
+  ansible.builtin.systemd_service:
+    name: "{{ prometheus_exporters_distro_node_exporter_service }}"
+    state: stopped
+    enabled: false
+  become: true
+  when:
+    - prometheus_exporters_node_exporter_install_method == 'binary'
+    - prometheus_exporters_distro_node_exporter_packages[0] in ansible_facts.packages
 
 - name: Purge the distribution's node exporter, which the pinned binary replaces
   ansible.builtin.apt:
@@ -26,21 +37,28 @@
   changed_when: false
   failed_when: prometheus_exporters_account.rc not in [0, 2]  # 2: no such account yet, a first install
 
-- name: List the processes the exporters account runs
+- name: List the processes the exporters account runs, with the unit each belongs to
+  # The unit, not the command line, tells the role's processes apart: a child of its hardware-metrics script
+  # (vcgencmd, awk) runs under the script's unit but not from the role's directory.
   ansible.builtin.command:
-    argv: [pgrep, -a, -u, "{{ prometheus_exporters_user }}"]
+    argv: [ps, -o, "pid=,unit=,args=", -u, "{{ prometheus_exporters_user }}"]
   register: prometheus_exporters_account_procs
   changed_when: false
   failed_when: prometheus_exporters_account_procs.rc not in [0, 1]  # 1: no process
   when: prometheus_exporters_account.rc == 0
 
 - name: Refuse processes of the exporters account that this role did not install
-  # Anything left is not a distribution exporter this role knows how to replace, such as a Prometheus server.
-  # Removing that is the operator's decision.
+  # Removing other processes, such as a Prometheus server, is the operator's decision.
+  # With the package install method, the distribution's exporter is the role's own node exporter.
   vars:
+    prometheus_exporters_own_units: >-
+      {{ prometheus_exporters_units
+         + ([prometheus_exporters_distro_node_exporter_service]
+            if prometheus_exporters_node_exporter_install_method == 'package' else []) }}
     prometheus_exporters_foreign_procs: >-
-      {{ prometheus_exporters_account_procs.stdout_lines
-         | reject('search', ' ' ~ (prometheus_exporters_base_dir | regex_escape) ~ '/') | list }}
+      {{ prometheus_exporters_account_procs.stdout_lines | map('trim')
+         | reject('match', '^[0-9]+ +(' ~ (prometheus_exporters_own_units | map('regex_escape') | join('|')) ~ ') ')
+         | list }}
   ansible.builtin.assert:
     that: prometheus_exporters_foreign_procs | length == 0
     fail_msg: >-

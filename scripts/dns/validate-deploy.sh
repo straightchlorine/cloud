@@ -86,8 +86,8 @@ if [ -n "$PRIMARY_IP" ]; then
     note_left "Pi-hole did NOT block doubleclick.net (got: $blocked)"
   fi
 
-  # dns_pihole_interface is primary_interface, the default-route device. A restored Teleporter
-  # archive can carry the old board's interface (eth0 on the 3B+), which answers on loopback only.
+  # dns_pihole_interface is primary_interface, the default-route device. A Teleporter restore from another board
+  # can leave that board's interface name in FTL.
   PRIMARY_IF="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)"
   ftl_if="$(sudo -n pihole-FTL --config dns.interface 2>/dev/null | tr -d ' ' || true)"
   if [ -n "$ftl_if" ] && [ "$ftl_if" = "$PRIMARY_IF" ]; then
@@ -95,7 +95,7 @@ if [ -n "$PRIMARY_IP" ]; then
   else
     note_left "Pi-hole dns.interface is '$ftl_if', expected '$PRIMARY_IF'"
   fi
-  # Both survive a Teleporter restore from another board, so they are asserted rather than assumed.
+  # A Teleporter restore from another board can change the web port and the NTP settings, so they are asserted.
   web_port="$(sudo -n pihole-FTL --config webserver.port 2>/dev/null | tr -d ' ' || true)"
   if [ "$web_port" = '80o,[::]:80o,[::]:443os,443os' ]; then
     note_ok "Pi-hole webserver.port is pinned"

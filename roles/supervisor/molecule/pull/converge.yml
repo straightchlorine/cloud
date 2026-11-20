@@ -4,7 +4,8 @@
   become: true
   vars_files: [../shared/vars.yml]
   tasks:
-    # Skipped on purpose: the watchdog's real Storage Box run (post_deploy_validate.yml runs the rest of it).
+    # Skipped on purpose: post_deploy_watch.yml, because the container cannot reach the Storage Box.
+    # The default scenario runs it against canned listings.
     - name: Read the key pair and the server's host key from prepare
       ansible.builtin.slurp:
         src: "{{ item }}"
@@ -29,7 +30,7 @@
                'known_hosts': '[127.0.0.1]:' ~ molecule_ssh_port ~ ' ' ~ molecule_host_key_fields | join(' ')}) }}"
       no_log: true
 
-    - name: Authorize the key the way roles/dns does on the Zero
+    - name: Authorize the pull key with the dns role's own task
       ansible.builtin.include_role:
         name: dns
         tasks_from: backup_pull_key

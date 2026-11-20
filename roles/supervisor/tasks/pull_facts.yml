@@ -1,6 +1,6 @@
 ---
-# Derives what one pull entry (supervisor_pull) turns into; validate.yml and pull.yml both include this file.
-# ignore_inode: sshfs numbers inodes per mount, so restic would otherwise re-read unmodified files every night.
+# Derives what one pull entry (supervisor_pull) turns into. validate_pull.yml, pull.yml and post_deploy_pull.yml use it.
+# The job sets ignore_inode because sshfs numbers inodes per mount, so restic would re-read unmodified files.
 - name: Derive the mount point and the restic job of the pull
   ansible.builtin.set_fact:
     supervisor_pull_mountpoint: "{{ supervisor_pull_mount_root }}/{{ supervisor_pull.name }}"

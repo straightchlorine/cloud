@@ -3,8 +3,14 @@
   hosts: all
   become: true
   tasks:
-    # A host that ran Debian's exporter before this role: the package's account has another home and its
-    # running process holds it, which is what made usermod fail on supervisor-wyse.
+    # Debian's exporter runs as the prometheus account with another home, and its process holds the account.
+    # The container shares the host's network, where port 9100 may be taken, so the exporter listens on port 19100.
+    - name: Move the distribution's exporter off port 9100
+      ansible.builtin.copy:
+        content: "ARGS=\"--web.listen-address=127.0.0.1:19100\"\n"
+        dest: /etc/default/prometheus-node-exporter
+        mode: "0644"
+
     - name: Install and start the distribution's node exporter
       ansible.builtin.apt:
         name: prometheus-node-exporter
@@ -14,4 +20,10 @@
     - name: Make sure the distribution's exporter is running
       ansible.builtin.systemd_service:
         name: prometheus-node-exporter
-        state: started
+        state: restarted
+
+    - name: Wait until it serves, so its process holds the account during converge
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 19100
+        timeout: 30

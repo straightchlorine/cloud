@@ -1,8 +1,9 @@
 ---
-# Every key is mapped so an absent case field leaves that variable undefined, shadowing play vars.
+# Each validated variable is passed on include_role, which outranks the play's vars files and the role defaults.
+# The case alone therefore sets it.
 - name: "Case {{ molecule_case.id }}"
   block:
-    - name: Run supervisor validate.yml
+    - name: Run the supervisor validation
       ansible.builtin.include_role:
         name: supervisor
         tasks_from: validate

@@ -24,7 +24,7 @@
       - "{{ supervisor_pull_mountpoint }}"
   register: supervisor_pull_inspect
   changed_when: false
-  # When the mount cannot come up, the transient unit never runs: systemd-run may still exit 0, with no output.
+  # When the mount cannot come up, the transient unit never starts, and systemd-run can still exit 0 with no output.
   # The assert below names that case instead of failing on an empty line.
   failed_when: false
 

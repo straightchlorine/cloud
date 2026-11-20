@@ -26,7 +26,7 @@
     success_msg: "[OK] firewall_ssh_sources is well formed"
 
 - name: Validate that no port list reopens SSH to everyone when SSH is limited to sources
-  # A 22 entry would be re-added on every run, right after the open rules were removed.
+  # The port tasks run after the open SSH rules are removed, so a 22 entry would add them back on every run.
   ansible.builtin.assert:
     that:
       - >-

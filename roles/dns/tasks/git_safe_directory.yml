@@ -1,7 +1,7 @@
 ---
-# `pihole updatechecker` reads the core and web checkouts with git, which refuses them as "dubious ownership" for
-# the user it runs as, so /etc/pihole/versions gets null for core and web and the admin panel reports it.
-# System scope, because safe.directory is ignored in repo config and the checker runs as more than one user.
+# Git refuses the core and web checkouts as "dubious ownership" for the user that runs `pihole updatechecker`.
+# Then /etc/pihole/versions holds null for core and web, and the admin panel reports it.
+# The scope is system because git ignores safe.directory in repo config and the checker runs as several users.
 - name: Mark the Pi-hole git checkouts as safe for every user
   community.general.git_config:
     name: safe.directory

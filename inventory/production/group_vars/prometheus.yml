@@ -2,7 +2,8 @@
 # This file holds only the values that differ from roles/prometheus-exporters/defaults/main.yml.
 prometheus_environment: "production"
 
-prometheus_exporters_firewall_source: "{{ primary_network_cidr }}"
+# Only the monitoring host scrapes the exporters, so the firewall admits its address instead of the whole subnet.
+prometheus_exporters_firewall_source: "{{ hostvars['debian-monitoring'].ansible_host }}"
 
 # This is shorter than the role default because the node exporters answer immediately.
 prometheus_exporters_health_check_timeout: 10
