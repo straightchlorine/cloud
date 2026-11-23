@@ -70,7 +70,8 @@ roles/{role}/
   scripts, backup, notification re-application) each get their own file -
   dns keeps `storage.yml`, `install.yml`, `configure.yml`, `auto_updates.yml`,
   `backup.yml` (a local Teleporter snapshot shared through Syncthing; an
-  off-site pull is planned) and `teardown.yml` out of `main.yml`.
+  off-site pull by `roles/supervisor` copies it to the Storage Box) and
+  `teardown.yml` out of `main.yml`.
 - One concern = one file = one reason to touch it. If a file needs a
   table of contents of its own, split it.
 - Host-check scripts live in `scripts/{role}/` at the repo root (see

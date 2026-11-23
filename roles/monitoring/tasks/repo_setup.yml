@@ -1,7 +1,4 @@
 ---
-# Repository setup for monitoring packages
-# Handles non-standard package sources like Grafana
-
 - name: Add Grafana GPG key
   ansible.builtin.apt_key:
     url: "{{ monitoring_grafana_apt_key_url }}"

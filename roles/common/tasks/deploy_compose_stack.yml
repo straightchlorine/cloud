@@ -1,6 +1,4 @@
 ---
-# Renders the compose file and .env, brings the stack up when start_stack is true, and polls the critical services
-# until they run.
 # Callers pass all compose variables, and roles/automation/tasks/stack.yml is the reference call site.
 # The up and poll tasks need a Docker daemon, so molecule sets start_stack to false and only the rendering runs.
 

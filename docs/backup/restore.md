@@ -48,15 +48,16 @@ instance-local layer in different files inside its snapshot or snapshot
 directory, and a restore fetches exactly the one it needs (`restic-job exec
 <job> dump latest <path>` writes a single file to stdout).
 
-The dns host is not in restic yet (see [index.md](index.md), "Not backed up").
-Its nightly snapshot lands in `dns_backup_dir`, which Syncthing replicates:
-`<dns_backup_dir>/<stamp>/` holds the Teleporter zip (config layer) and
-`<dns_backup_dir>/pihole-FTL.db` is one rolling copy of the query history
-(instance-local layer).
+The dns host has no restic engine of its own. Its nightly snapshot lands in
+`dns_backup_dir`, which Syncthing replicates: `<dns_backup_dir>/<stamp>/` holds
+the Teleporter zip (config layer) and `<dns_backup_dir>/pihole-FTL.db` is one
+rolling copy of the query history (instance-local layer). `roles/supervisor` on
+`supervisor-wyse` mounts that directory read-only over sshfs and records it in
+the `supervisor/dns` repository, filed under host `dns`.
 
 ## Manual restore (current state) - DNS example
 
-On a fresh Pi-hole box, the Syncthing copy is the only source:
+On a fresh Pi-hole box, the Syncthing copy is the quickest source:
 
 ```bash
 # 1. Pick the newest Teleporter zip from the replicated snapshot directory
@@ -76,8 +77,10 @@ pihole -g
 ```
 
 Steps 2-4 mirror exactly what an automated restore would do, in that order.
+When the Syncthing copy is gone, restore the same directory from the off-site
+snapshot on `supervisor-wyse` (job `dns`) and copy the zip to the dns host.
 
-## Restore drill (push hosts)
+## Restore drill
 
 Hosts backed up by `roles/restic` (pi-automation, media, station-arch, portable)
 restore through the engine script, which carries the job's repository, password and
@@ -88,6 +91,10 @@ sudo /usr/local/libexec/restic/restic-job exec <job> snapshots --host $(uname -n
 sudo /usr/local/libexec/restic/restic-job exec <job> restore latest \
   --target /restore --include <path>
 ```
+
+The dns export is restored the same way on `supervisor-wyse`, but its snapshots
+carry the host `dns`, so pass `--host dns` to `restore` and copy the restored
+Teleporter zip to the dns host.
 
 Databases restore from the dumps in the snapshot, not from the live files
 (automation: `firefly.sql.gz`, `vaultwarden.db`, the Calibre databases).

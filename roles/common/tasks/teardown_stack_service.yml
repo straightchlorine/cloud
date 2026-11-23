@@ -1,5 +1,4 @@
 ---
-# Stops and removes the `stack` unit and takes the compose project down.
 # common_teardown_stack_home: compose project directory
 # common_teardown_stack_user: user the stack runs as
 - name: Stop and disable the stack systemd unit

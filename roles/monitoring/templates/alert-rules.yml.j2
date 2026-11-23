@@ -1,6 +1,5 @@
-# Prometheus alerting rules for infrastructure monitoring
-# Comprehensive coverage of critical infrastructure events
-
+{# Prometheus reads the `{{ }}` values below, so they must reach the file unchanged. #}
+{% raw %}
 groups:
   # Infrastructure Health Alerts
   - name: infrastructure.health
@@ -259,3 +258,4 @@ groups:
         annotations:
           summary: "Low voltage detected on {{ $labels.instance }}"
           description: "Voltage on {{ $labels.instance }} has been below 4.8V, indicating possible power supply issues."
+{% endraw %}

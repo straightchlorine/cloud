@@ -1,5 +1,4 @@
 ---
-# Installs the one-shot `stack` unit that runs `docker compose up -d` at boot.
 # Skipped entirely when common_start_stack is false (a stack deployed without
 # being started must not come up on a stray reboot either).
 # common_stack_home:        compose project directory (WorkingDirectory, -f path)

@@ -60,6 +60,10 @@ Inspect snapshots and restore with `restic-job exec <job> snapshots|restore`;
 the procedure is in [docs/backup/restore.md](../backup/restore.md). The
 engine's own tests are the restic scenarios in [index.md](index.md).
 
+The supervisor's pulls and watchdog are re-checked with
+`./scripts/supervisor/validate-deploy.sh <host>`; its tests are the supervisor
+scenarios in [index.md](index.md).
+
 ### Monitoring
 
 The monitoring role is experimental and never deployed; there is no

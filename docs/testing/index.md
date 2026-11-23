@@ -36,6 +36,7 @@ CI matrix in `.woodpecker/test.yaml`; it does not judge assertion quality.
 | media | default, fail-fast-validation, teardown | yes | complete |
 | gpu-qp | default, fail-fast-validation, teardown | yes | complete |
 | restic | default, cron, fail-fast-validation, teardown | yes | complete |
+| supervisor | default, fail-fast-validation, pull | yes | complete; no `teardown` (no teardown playbook yet) |
 | honeypot | default, fail-fast-validation | yes | complete |
 | honeybench | default, fail-fast-validation | yes | no `teardown` scenario |
 | prometheus-exporters | default, fail-fast-validation, pihole-exporter | yes | complete |
@@ -80,6 +81,9 @@ CI matrix in `.woodpecker/test.yaml`; it does not judge assertion quality.
 | restic `fail-fast-validation` | Cases drive the **real** `validate.yml`, `validate_job.yml` and `validate_key.yml`, each asserting its own message (sources incl. quotes, backslashes and trailing newlines, local and sftp repository, password, timeout, host, excludes, duplicate names, ntfy placeholder, wrong-host key pin, Storage Box host/user/port, metered-gate and battery fields, `cron_schedule` syntax and ranges, the scheduler and service-manager check, `restic_cache_dir`) |
 | restic `cron` | The real role with `restic_scheduler: cron` on the Debian image (a stand-in for OpenRC: the cron.d, wrapper, setpriv and log paths are real, the init script is not): cron files parsed by the real cron daemon, the wrapper run for real (snapshot, log, ntfy, `CapEff`/`CapBnd` = `0x4` with no new privileges, the lock skip, log rotation, a 2 s timeout that leaves no lock), the gate against canned `nmcli` replies plus the real `nmcli`, battery and throttle skips logged silently, the log-directory freshness hint and the cron teardown. OpenRC itself and cronie stay untested |
 | restic `teardown` | Deploys, refuses an unconfirmed teardown, then tears down; verifies the repository and a `root:root 0400` key remain and the unit-listing check passes on an empty result |
+| supervisor `default` | Real `validate.yml`, `pull.yml` and `watch.yml` run in order against a local repository; verified: the read-only sshfs mount unit (`RequiresMountsFor=`, pinned host key), key modes, the restic job wiring, and `repo-watch` over canned listings (fresh, skewed clock, stale, year format, a month ahead, empty, unreachable) |
+| supervisor `fail-fast-validation` | One case per refusal in `validate.yml`, `validate_pull.yml` and `validate_watch.yml` (missing pull/watch list, mount root, duplicate names, host/user/path/port/key fields, job `host`/`tags`/`sources`/`name`, placeholder repository or host key, retention, a watch limit under 24 h), each asserting its own message |
+| supervisor `pull` | A real sshd on port 22922 with the forced `sftp-server -R` key: no shell and no writes; the deploy-time first run leaves exactly one snapshot filed as `dns`, a second converge adds none, and a stale export is refused |
 
 The staging-Pi cycle (for example `automation-teardown.yml` ->
 `scripts/automation/validate-clean.sh` -> `site.yml --tags automation` ->

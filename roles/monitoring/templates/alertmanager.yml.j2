@@ -1,6 +1,3 @@
-# Alertmanager configuration for unified alerting
-# Handles alerts from Prometheus (metrics) and Loki (logs)
-
 global:
 {% if alertmanager_smtp_smarthost %}
   smtp_smarthost: '{{ alertmanager_smtp_smarthost }}'
@@ -8,7 +5,6 @@ global:
 {% endif %}
   smtp_require_tls: true
 
-# Route configuration
 route:
   group_by: ['alertname', 'cluster', 'service']
   group_wait: 30s
@@ -16,20 +12,17 @@ route:
   repeat_interval: 12h
   receiver: 'default'
   routes:
-    # Critical alerts - immediate notification
     - match:
         severity: critical
       receiver: 'critical-alerts'
       group_wait: 10s
       repeat_interval: 5m
 
-    # Infrastructure alerts
     - match:
         category: infrastructure
       receiver: 'infrastructure-alerts'
       group_interval: 2m
 
-    # Service-specific routing
     - match:
         service: 'dns'
       receiver: 'dns-alerts'
@@ -42,7 +35,6 @@ route:
         service: 'music'
       receiver: 'music-alerts'
 
-    # Log-based alerts
     - match:
         source: 'loki'
       receiver: 'log-alerts'
@@ -65,6 +57,7 @@ inhibit_rules:
     equal: ['instance', 'service']
 
 # Receiver configurations
+# Alertmanager's own Go-template placeholders must reach the file unchanged, hence the raw wrappers.
 receivers:
   # Default receiver
   - name: 'default'
@@ -76,13 +69,13 @@ receivers:
           proxy_url: ''
         title: 'Infrastructure Alert'
         text: |
-          {{ range .Alerts }}
+          {% raw %}{{ range .Alerts }}
           **Alert:** {{ .Annotations.summary }}
           **Description:** {{ .Annotations.description }}
           **Severity:** {{ .Labels.severity }}
           **Instance:** {{ .Labels.instance }}
           **Service:** {{ .Labels.service }}
-          {{ end }}
+          {{ end }}{% endraw %}
 {% endif %}
 
   # Critical alerts - multiple channels
@@ -90,18 +83,18 @@ receivers:
 {% if alertmanager_smtp_smarthost %}
     email_configs:
       - to: '{{ alertmanager_smtp_from }}'
-        subject: 'CRITICAL: {{ .GroupLabels.alertname }} on {{ .GroupLabels.instance }}'
+        subject: 'CRITICAL: {% raw %}{{ .GroupLabels.alertname }} on {{ .GroupLabels.instance }}{% endraw %}'
         body: |
           **CRITICAL ALERT**
 
-          {{ range .Alerts }}
+          {% raw %}{{ range .Alerts }}
           **Alert:** {{ .Annotations.summary }}
           **Description:** {{ .Annotations.description }}
           **Instance:** {{ .Labels.instance }}
           **Service:** {{ .Labels.service }}
           **Started:** {{ .StartsAt.Format "2006-01-02 15:04:05" }}
           {{ if .EndsAt }}**Ended:** {{ .EndsAt.Format "2006-01-02 15:04:05" }}{{ end }}
-          {{ end }}
+          {{ end }}{% endraw %}
 
           Please investigate immediately.
 {% endif %}
@@ -111,14 +104,14 @@ receivers:
         send_resolved: true
         title: 'CRITICAL Infrastructure Alert'
         text: |
-          {{ range .Alerts }}
+          {% raw %}{{ range .Alerts }}
           **{{ .Annotations.summary }}**
 
           **Description:** {{ .Annotations.description }}
           **Instance:** {{ .Labels.instance }}
           **Service:** {{ .Labels.service }}
           **Severity:** {{ .Labels.severity }}
-          {{ end }}
+          {{ end }}{% endraw %}
 {% endif %}
 
   # Infrastructure alerts
@@ -129,12 +122,12 @@ receivers:
         send_resolved: true
         title: 'Infrastructure Alert'
         text: |
-          {{ range .Alerts }}
+          {% raw %}{{ range .Alerts }}
           **{{ .Annotations.summary }}**
 
           **Instance:** {{ .Labels.instance }}
           **Details:** {{ .Annotations.description }}
-          {{ end }}
+          {{ end }}{% endraw %}
 {% endif %}
 
   # Service-specific receivers
@@ -145,12 +138,12 @@ receivers:
         send_resolved: true
         title: 'DNS Service Alert'
         text: |
-          {{ range .Alerts }}
+          {% raw %}{{ range .Alerts }}
           **DNS Alert:** {{ .Annotations.summary }}
 
           **Pi-hole Instance:** {{ .Labels.instance }}
           **Details:** {{ .Annotations.description }}
-          {{ end }}
+          {{ end }}{% endraw %}
 {% endif %}
 
   - name: 'automation-alerts'
@@ -160,13 +153,13 @@ receivers:
         send_resolved: true
         title: 'Automation Stack Alert'
         text: |
-          {{ range .Alerts }}
+          {% raw %}{{ range .Alerts }}
           **Automation Alert:** {{ .Annotations.summary }}
 
           **Service:** {{ .Labels.service }}
           **Instance:** {{ .Labels.instance }}
           **Details:** {{ .Annotations.description }}
-          {{ end }}
+          {{ end }}{% endraw %}
 {% endif %}
 
   - name: 'music-alerts'
@@ -176,13 +169,13 @@ receivers:
         send_resolved: true
         title: 'Music Stack Alert'
         text: |
-          {{ range .Alerts }}
+          {% raw %}{{ range .Alerts }}
           **Music Alert:** {{ .Annotations.summary }}
 
           **Service:** {{ .Labels.service }}
           **Instance:** {{ .Labels.instance }}
           **Details:** {{ .Annotations.description }}
-          {{ end }}
+          {{ end }}{% endraw %}
 {% endif %}
 
   - name: 'log-alerts'
@@ -192,13 +185,13 @@ receivers:
         send_resolved: true
         title: '[NOTE] Log-based Alert'
         text: |
-          {{ range .Alerts }}
+          {% raw %}{{ range .Alerts }}
           **Log Alert:** {{ .Annotations.summary }}
 
           **Source:** {{ .Labels.filename }}
           **Instance:** {{ .Labels.instance }}
           **Log Entry:** {{ .Annotations.log_message }}
-          {{ end }}
+          {{ end }}{% endraw %}
 {% endif %}
 
 # Templates for custom messages

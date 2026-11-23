@@ -28,8 +28,8 @@
 #             device_ids: ["0"]
 #             capabilities: [gpu]
 #
-# Two workers, one card each: the role's `gpu_qp_workers` list is the intended source of one
-# service block per device (open, see the README).
+# Two workers, one card each: the role's `gpu_qp_worker_device` covers both services, so one card
+# per worker needs one service block per device (open, see the README).
 services:
   nvidia-gpu-exporter:
     profiles:

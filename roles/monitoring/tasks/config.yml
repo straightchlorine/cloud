@@ -1,7 +1,4 @@
 ---
-# Configuration management for monitoring stack
-# Generates and deploys configuration files for all monitoring services
-
 - name: Create monitoring configuration directories
   ansible.builtin.file:
     path: "{{ item }}"

@@ -1,5 +1,4 @@
 ---
-# Path checks shared by the compose stack roles.
 # validation_role:        role name, used in the refusal message
 # validation_data_paths:  list of stack paths whose parent directory must already exist
 # validation_stack_home_var: name of the stack-home variable; its value is refused under /root

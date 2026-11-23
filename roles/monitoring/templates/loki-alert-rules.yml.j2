@@ -1,6 +1,5 @@
-# Loki log-based alerting rules for infrastructure monitoring
-# Detects critical events and error patterns in logs
-
+{# Loki reads the `{{ }}` values below, so they must reach the file unchanged. #}
+{% raw %}
 groups:
   # System Log Alerts
   - name: system.logs
@@ -260,3 +259,4 @@ groups:
           summary: "Ansible deployment failure on {{ $labels.host }}"
           description: "Ansible deployment has reported failures"
           log_message: "{{ $labels.__log__ }}"
+{% endraw %}

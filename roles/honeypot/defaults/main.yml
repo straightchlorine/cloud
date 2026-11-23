@@ -1,8 +1,4 @@
 ---
-# Host configuration for the public-facing honeywatch honeypot VPS. The application
-# stack is deployed by the honeywatch release workflow, so this role owns only the
-# host it runs on.
-
 honeypot_config_dir: /etc/honeywatch
 honeypot_stack_dir: /opt/honeywatch
 

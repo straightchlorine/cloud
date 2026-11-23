@@ -1,8 +1,26 @@
 # Monitoring Stack
 
-> Experimental, never deployed; see docs/wip/triage-2026-11-17.md section 4.
+> Experimental, never deployed.
 
 Infrastructure-level monitoring with Grafana, Prometheus, Loki, and Alertmanager.
+
+## Known gaps
+
+The role has never run on a host, and these parts are incomplete:
+
+- `alertmanager.yml.j2` reads `alertmanager_smtp_smarthost`,
+  `alertmanager_smtp_from` and `alertmanager_webhook_url`, but nothing defines
+  them, so the SMTP and webhook receivers render empty.
+- Unused defaults: `monitoring_services_enabled`, `monitoring_prometheus_targets`,
+  `monitoring_loki_targets`, `monitoring_backup_paths`,
+  `monitoring_basic_auth_enabled`, `monitoring_grafana_admin_password`.
+- `monitoring_packages` installs Grafana, Prometheus and Alertmanager, but not
+  Loki or Uptime Kuma: no task provides their binaries or the `loki` /
+  `uptime-kuma` users their units run as.
+- No log shipper targets this Loki: `roles/alloy` ships to the fleet Loki on the
+  Kubernetes cluster, not here.
+- No restic job is wired. `validate.yml` still requires the legacy
+  `restic_enabled`, `restic_repository` and `restic_password` values in host_vars.
 
 ## Architecture
 
@@ -84,7 +102,7 @@ is an open gap.
 
 Routes alerts to:
 
-- Email (SMTP via vault configuration)
+- Email, only when `alertmanager_smtp_smarthost` is set (no default defines it)
 - Slack/webhooks (optional)
 - Dashboard notifications
 
@@ -172,11 +190,12 @@ groups:
 
 Add custom alerts by appending to this file and reloading Prometheus.
 
-## Log Aggregation with Promtail
+## Log aggregation (not wired)
 
-### Promtail Deployment
+No Promtail agent is deployed on any host. The configuration below is a template
+for when a shipper is added.
 
-Promtail agent deployed on all monitored hosts:
+### Promtail configuration
 
 ```yaml
 server:
@@ -253,15 +272,12 @@ route:
 receivers:
   - name: 'email-alerts'
     email_configs:
-      - to: '{{ vault_alertmanager_email }}'
-        from: '{{ vault_smtp_username }}'
-        smarthost: '{{ vault_smtp_host }}:{{ vault_smtp_port }}'
-        auth_username: '{{ vault_smtp_username }}'
-        auth_password: '{{ vault_smtp_password }}'
+      - to: '{{ alertmanager_smtp_from }}'
+        smarthost: '{{ alertmanager_smtp_smarthost }}'
 
   - name: 'email-critical'
     email_configs:
-      - to: '{{ vault_alertmanager_email }}'
+      - to: '{{ alertmanager_smtp_from }}'
         headers:
           Subject: 'CRITICAL: {{ .GroupLabels.alertname }}'
 ```

@@ -1,15 +1,17 @@
 # Backup System
 
-Restic-based off-site backup to a Hetzner Storage Box. Every backed-up host
-runs `roles/restic` itself and pushes to its own repository. Engine, job
-schema, operator commands and the Storage Box key are in
+Restic-based off-site backup to a Hetzner Storage Box. Backed-up hosts either
+run `roles/restic` themselves and push to their own repository, or are pulled
+read-only by `roles/supervisor` on `supervisor-wyse` when they cannot run the
+engine. Engine, job schema, operator commands and the Storage Box key are in
 `roles/restic/README.md`; restoring is in [restore.md](restore.md).
 
 ## Current Design
 
-Each job has its own restic repository at
-`sftp:hetzner-storage:{{ vault_backup_repository_base }}/{repo-name}` with a
-dedicated encryption password from vault.
+Each job has its own restic repository below
+`sftp:hetzner-storage:{{ vault_backup_repository_base }}` with a dedicated
+encryption password from vault. A supervisor pull writes into that host's own
+Storage Box sub-account instead (`supervisor/<pull>`, see below).
 
 ### What is backed up
 
@@ -19,6 +21,7 @@ dedicated encryption password from vault.
 | media | `media` (repo `music`) | `media_restic_job` (`roles/media`), enabled in host_vars; redeployed | 03:00 daily | 7/4/6/1 |
 | station-arch | `station` (repo `station-arch`) | host_vars `restic_jobs` | 10:00 daily | 7/2/2/1 |
 | portable | `portable` | host_vars `restic_jobs`, cron on OpenRC | hourly, gated to one run per 20 h | 7/2/2/1 |
+| supervisor-wyse | `dns` (repo `supervisor/dns`) | `supervisor_pulls[].job` in host_vars; mounts the dns export read-only over sshfs | 04:00 daily | 14/8/12/3 |
 
 Stack roles pass one `restic_job` to `include_role: restic tasks_from: job`;
 hosts without a stack role list jobs in host_vars `restic_jobs`, and
@@ -37,33 +40,43 @@ directory and fails when no dump is fresh.
 
 | Host or data | State |
 | --- | --- |
-| dns (Pi Zero 2W) | Syncthing copy of the Teleporter archive only; no off-site backup |
-| debian-monitoring | no job; its host_vars hold `restic_*` values that nothing consumes |
+| debian-monitoring | no job; its host_vars hold legacy `restic_*` values that nothing consumes |
 | honeybench | none |
 | gpu-station | none; `gpu-qp fetch` copies results by hand |
 | honeypot | not restic: the role's own encrypted Postgres dump to R2 (`honeypot_backup_*`) |
 | firewall (OPNsense) | its own plugin backup, destination not recorded in this repo |
-| supervisor-wyse | none needed: it holds nothing Ansible does not rebuild, and its keys live in the vault |
+| supervisor-wyse | no job of its own: it holds the dns pull job, and everything else Ansible rebuilds or the vault holds |
 | pi-test-media | job disabled (`media_restic_enabled` unset) |
 | Proxmox VMs, NAS data | no hosts in the inventory |
 
-### Planned
+### Supervisor pull
 
-Built, not yet deployed: `roles/supervisor` on `supervisor-wyse` pulls the dns
-export into the `dns` repository; its freshness watchdog stays idle until it has
-a read-only Storage Box identity over every repository. Not implemented: Proxmox
-and NAS backups. `playbooks/backup-teardown.yml` removes the retired coordinator
-from `supervisor-wyse`; `roles/backup` keeps only that teardown.
+Deployed on `supervisor-wyse`: `roles/supervisor` mounts the dns
+`dns_backup_dir` read-only over sshfs at 04:00, after the dns export and before
+the dns reboot window, and snapshots it into the `supervisor/dns` repository of
+the Wyse's own Storage Box sub-account. The snapshot is filed under host `dns`,
+and the job refuses a source untouched for over `source_max_age_hours` (26 h).
+
+The freshness watchdog (`supervisor_watch`) stays empty on the Wyse: a
+sub-account sees only its own repositories, so watching every host's repository
+needs a read-only identity over the whole repository base.
+
+### Not implemented
+
+Proxmox and NAS backups. `playbooks/backup-teardown.yml` removes the retired
+coordinator from `supervisor-wyse`; `roles/backup` keeps only that teardown.
 
 ### Accepted risk: one shared Storage Box account
 
-Every host holds the Storage Box key (`/etc/ssh/restic_storage_key`,
+Every push host holds the shared Storage Box key (`/etc/ssh/restic_storage_key`,
 `restic:restic 0400`, hand-placed or vault-managed per host), and the sftp
-backend has no append-only mode. One compromised host can therefore delete
-every repository. Mitigations: the restic uid is sandboxed and cannot write,
-and the key is rotated in Hetzner's console after any host compromise. The
-follow-up is one Hetzner sub-account per host, which changes only the
-repository URL prefix; the repository contents and passwords carry over.
+backend has no append-only mode. One compromised push host can therefore delete
+every repository in that account. Mitigations: the restic uid is sandboxed and
+cannot write, and the key is rotated in Hetzner's console after any host
+compromise. The follow-up is one Hetzner sub-account per host, which changes only
+the repository URL prefix; the repository contents and passwords carry over.
+`supervisor-wyse` already runs this way: its sub-account reaches only the
+`supervisor/<pull>` repositories it writes.
 
 The Storage Box host key is pinned in vault (`vault_backup_storage_known_hosts`,
 from `ssh-keyscan -p 23 <storage host>` checked against Hetzner's published
@@ -76,7 +89,7 @@ Retention is not tiered. Each job sets its own `retention` (table above);
 
 ## Operations
 
-Per host, with `<job>` from the table above:
+Per host, with `<job>` from the table above (`dns` runs on `supervisor-wyse`):
 
 ```
 systemctl list-timers 'restic-*'                 # cron hosts: /var/log/restic/<job>.log

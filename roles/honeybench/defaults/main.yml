@@ -1,7 +1,4 @@
 ---
-# This role prepares a performance bench host.
-# It installs the toolchain that honeywatch's bench/ needs and checks out the repo.
-# Running the bench stays a manual job per campaign, as README.md describes.
 
 # --- Fail-fast validation -----------------------------------------------------
 # validate.yml consumes these lists.

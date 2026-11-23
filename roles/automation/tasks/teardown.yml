@@ -1,5 +1,4 @@
 ---
-# Reverses the automation role so a disposable test Pi can be redeployed from a near-clean state.
 # User data under automation_data_path is left in place on purpose.
 
 - name: Refuse to run outside a confirmed teardown

@@ -1,8 +1,5 @@
 ---
-# Handlers for monitoring stack services
-# Restart services when configuration changes
-
-# reload systemd uses common handler
+# The systemd reload handler lives in roles/common/handlers/main.yml.
 
 - name: Restart prometheus
   ansible.builtin.systemd:

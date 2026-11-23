@@ -1,7 +1,4 @@
 ---
-# Main monitoring stack deployment tasks
-# Deploys Grafana, Prometheus, Loki, Uptime Kuma via native Debian packages
-
 - name: Include pre-deployment validation
   ansible.builtin.include_tasks: validate.yml
   tags: [validation]

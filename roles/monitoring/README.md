@@ -1,6 +1,6 @@
 # Monitoring Role
 
-> Experimental, never deployed; see docs/wip/triage-2026-11-17.md section 4.
+> Experimental, never deployed. Known gaps: [docs/monitoring/index.md](../../docs/monitoring/index.md#known-gaps).
 
 Grafana, Prometheus, Loki, and Alertmanager for centralized infrastructure monitoring.
 
@@ -34,18 +34,10 @@ ansible-playbook -i inventory/production/hosts.yml playbooks/site.yml --limit \
 ```yaml
 # Grafana admin access
 vault_grafana_admin_password: "secure_admin_password"
-
-# SMTP for alerts (optional)
-vault_smtp_host: "smtp.gmail.com"
-vault_smtp_port: 587
-vault_smtp_username: "alerts@yourdomain.com"
-vault_smtp_password: "app_specific_password"
-vault_alertmanager_email: "admin@yourdomain.com"
-
-# Backup configuration
-vault_restic_monitoring_password: "32_character_secure_password"
-vault_backup_repository_base: "/home/backup/restic-repos"
 ```
+
+`validate.yml` requires only this vault variable. The SMTP/alert and restic
+variables shown elsewhere in this file are not wired yet (see Known gaps).
 
 ### Host Variables (host_vars/debian-monitoring.yml)
 
@@ -56,29 +48,26 @@ device_type: debian_vm
 
 # Paths
 monitoring_data_path: "/var/lib/monitoring"
+monitoring_config_path: "/etc/monitoring"
+monitoring_log_path: "/var/log/monitoring"
 monitoring_stack_home: "/opt/monitoring"
 
 # Service ports
-grafana_port: 3000
-prometheus_port: 9090
-loki_port: 3100
-alertmanager_port: 9093
+monitoring_grafana_port: 3000
+monitoring_prometheus_port: 9090
+monitoring_loki_port: 3100
+monitoring_uptime_kuma_port: 3001
+monitoring_alertmanager_port: 9093
 
 # Retention policies
-prometheus_retention: "30d"
-loki_retention: "30d"
+monitoring_prometheus_retention: "30d"
+monitoring_loki_retention: "30d"
 
-# Backup configuration
+# Backup: not wired. validate.yml still requires these legacy values, and
+# host_vars carries them, but no task configures a roles/restic job.
 restic_enabled: true
 restic_repository: "{{ vault_backup_repository_base }}/monitoring"
 restic_password: "{{ vault_restic_monitoring_password }}"
-backup_directories:
-  - "{{ monitoring_data_path }}"
-  - "/var/lib/prometheus"
-  - "/var/lib/loki"
-  - "/var/lib/grafana"
-  - "/etc/grafana"
-  - "/etc/prometheus"
 ```
 
 ## Operations
@@ -181,10 +170,13 @@ route:
 receivers:
   - name: 'email-alerts'
     email_configs:
-      - to: '{{ vault_alertmanager_email }}'
-        from: '{{ vault_smtp_username }}'
-        smarthost: '{{ vault_smtp_host }}:{{ vault_smtp_port }}'
+      - to: '{{ alertmanager_smtp_from }}'
+        from: '{{ alertmanager_smtp_from }}'
+        smarthost: '{{ alertmanager_smtp_smarthost }}'
 ```
+
+Neither `alertmanager_smtp_*` variable has a default, so the SMTP global stays
+empty until a host supplies them.
 
 ## Dashboards
 
@@ -252,27 +244,9 @@ scrape_configs:
 
 ## Backup
 
-### Automatic Backup
-
-- **Schedule**: Configured via `restic_enabled: true`
-- **Repository**: `{{ vault_backup_repository_base }}/monitoring`
-- **Paths**: All service data, configuration files
-
-### Manual Backup
-
-```bash
-# Create backup
-sudo -u backup /opt/backup/scripts/backup-monitoring.sh
-
-# List snapshots
-sudo -u backup restic snapshots \
-  --password-file /opt/backup/keys/monitoring-password --repository [repo]
-
-# Restore Grafana dashboards
-sudo -u backup restic restore latest --target /tmp/restore \
-  --password-file /opt/backup/keys/monitoring-password \
-  --repository [repo] --include /var/lib/grafana
-```
+Not wired. `validate.yml` requires the legacy `restic_enabled`,
+`restic_repository` and `restic_password` values, but no task configures a
+`roles/restic` job for this host.
 
 ## Troubleshooting
 

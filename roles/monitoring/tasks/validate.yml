@@ -1,7 +1,4 @@
 ---
-# Monitoring stack deployment validation
-# Ensures all requirements are met before monitoring stack deployment begins
-
 - name: Run monitoring stack comprehensive validation # noqa: var-naming[no-role-prefix]
   ansible.builtin.include_role:
     name: common

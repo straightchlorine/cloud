@@ -1,10 +1,6 @@
-# Grafana datasource provisioning
-# Automatically configures Prometheus and Loki datasources
-
 apiVersion: 1
 
 datasources:
-  # Prometheus datasource for metrics
   - name: Prometheus
     type: prometheus
     access: proxy
@@ -16,7 +12,6 @@ datasources:
       httpMethod: "POST"
     editable: false
 
-  # Loki datasource for logs
   - name: Loki
     type: loki
     access: proxy
@@ -26,7 +21,6 @@ datasources:
       timeout: "60s"
     editable: false
 
-  # Alertmanager datasource for alert management
   - name: Alertmanager
     type: alertmanager
     access: proxy

@@ -1,5 +1,4 @@
 ---
-# Reverses the DNS role so a test host can be redeployed from a near-clean state.
 # Order matters because `pihole uninstall` destroys the resolver, so working DNS is restored before storage is reverted.
 # The playbooks/dns-teardown.yml playbook refuses to run this on production hosts.
 

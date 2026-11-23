@@ -178,8 +178,8 @@ scripts from `bench/`. The pilot tree (`A A2 B C H S out`) stays as run `pilot`.
   (A2, H, C2, C2H) give converged energies. Convergence rows are capped (`conv:18000`).
 - No host-side alerting: a stalled, `BLOCKED` or `FAILED` run is visible only to a poller of `gpu-qp runs` (the
   notification key is root-only).
-- `gpu_qp_workers`: the override defines `quantum-pipeline-gpu1/-gpu2` by hand and the single-worker compose
-  reserves all devices, so pinning one card per worker needs one service block per device.
+- One card per worker: the override defines `quantum-pipeline-gpu1/-gpu2` by hand, while the role's
+  `gpu_qp_worker_device` applies to both services, so pinning one card per worker needs one service block per device.
 - The ML stack's `.env` is hand-edited (`S3_ENDPOINT`, region, key); Garage stays at `profiles: [disabled]`.
 - The build fingerprint ignores the exported requirements hash, so a relock alone does not rebuild.
 - `status --pipe/--airflow/--iceberg` have no per-call timeout on `docker exec`/`compose ps`; a daemon that hangs

@@ -13,11 +13,12 @@ playbooks/              site.yml (fleet), per-stack plays, per-role *-teardown.y
                         bootstrap.yml (creates the Ansible connection user on a new host)
 roles/                  common os hardware firewall prometheus-exporters  (base)
                         dns automation media gpu-qp monitoring            (stacks)
-                        restic backup                                     (backup)
+                        restic backup supervisor                          (backup)
                         honeypot honeybench alloy                         (dnf hosts)
 scripts/                per-role host tooling: validate-clean.sh / validate-deploy.sh
-                        (scripts/dns, automation, media, gpu-qp), media pipeline
-                        helpers and tests, honeypot helpers, scripts/restic
+                        (scripts/dns, automation, media, gpu-qp, restic,
+                        supervisor), media pipeline helpers and tests, honeypot
+                        helpers
 docs/                   flat topic docs + sections testing/, backup/, monitoring/;
                         docs/wip/ holds gitignored drafts
 .woodpecker/            lint.yaml, test.yaml
@@ -165,8 +166,9 @@ inventory/production/
     pi-test-media.yml             # Disposable media staging/test Pi
     media.yml                     # Media stack host (navidrome, beets, yt-dlp)
     debian-monitoring.yml         # Monitoring-specific: grafana, prometheus
-    backup_wyse.yml               # Dell Wyse; legacy coordinator retired by backup-teardown.yml
+    supervisor-wyse.yml           # Dell Wyse backup supervisor (roles/supervisor)
     station-arch.yml              # Workstation
+    portable.yml                  # Gentoo laptop; cron-scheduled restic job
     gpu-station.yml               # GPU research host (gpu-qp)
     centos-honeypot.yml           # Honeypot VPS
     honeybench.yml                # Benchmark VM
@@ -331,7 +333,7 @@ interrupted; prune and `check` run weekly. Inspect or restore with
 commands: `roles/restic/README.md`.
 
 The dns Pi cannot run the engine. It keeps a local Teleporter snapshot
-shared over Syncthing; an off-site pull job from backup_wyse is planned.
+shared over Syncthing; `roles/supervisor` on supervisor-wyse pulls it off-site.
 `roles/backup` keeps only its teardown, run by `playbooks/backup-teardown.yml`.
 
 ---
@@ -490,7 +492,7 @@ Every role validates pre-deployment via `common/tasks/unified_validation.yml`
 - Vault placeholder detection (refuse deploying with example values)
 - Network interface existence, OS/architecture support
 - Conditional guards: variables needed only when a feature is enabled
-  (`dns_ntp_allowed_networks` non-empty when NTP serving is on)
+  (`common_ntp_allowed_networks` non-empty when NTP serving is on)
 
 Post-deployment, `post_deploy_validate.yml` proves service health directly
 (endpoints respond, blocking actually works, timers active) rather than

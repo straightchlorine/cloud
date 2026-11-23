@@ -1,8 +1,5 @@
 ---
-# Monitoring stack configuration
-# Centralized monitoring machine with native Debian packages for Grafana, Prometheus, Loki
-
-# Monitoring packages (replaces custom packages.yml)
+# Packages installed through common/tasks/packages.yml.
 monitoring_packages:
   - curl
   - wget
@@ -23,7 +20,7 @@ monitoring_stack_home: "/opt/monitoring"
 # Package sources
 monitoring_grafana_apt_key_url: "https://apt.grafana.com/gpg.key"
 monitoring_grafana_apt_repo: "deb https://apt.grafana.com stable main"
-monitoring_prometheus_version: "latest" # Will use Debian package version
+monitoring_prometheus_version: "latest"
 
 # Service configuration
 monitoring_grafana_port: 3000
@@ -57,11 +54,8 @@ monitoring_loki_max_transfer_retries: 3
 # Uptime Kuma configuration
 monitoring_uptime_kuma_data_retention: "365d"
 
-# Alertmanager configuration - ALL MUST be explicitly set in vault
-# vault_smtp_server: must be set in vault - no default
-# vault_alert_email: must be set in vault - no default
-# vault_webhook_url: must be set in vault - no default
-# These will be validated during deployment
+# SMTP is emitted only when alertmanager_smtp_smarthost is set, and no default
+# defines it, so alerts run without an SMTP global until a host supplies one.
 
 # SSL/TLS configuration
 monitoring_enable_ssl: true
@@ -76,22 +70,20 @@ monitoring_services_enabled:
   uptime_kuma: true
   alertmanager: true
 
-# Service users (will be created by packages)
+# Service users
 monitoring_grafana_user: "grafana"
 monitoring_prometheus_user: "prometheus"
 monitoring_loki_user: "loki"
 
-# Service discovery targets (to be populated from inventory)
+# Unused: prometheus.yml.j2 and loki.yml.j2 build their own target lists.
 monitoring_prometheus_targets: []
 monitoring_loki_targets: []
 # Backup configuration
-# backup_enabled: determined by restic_enabled variable validation
+# monitoring_backup_paths is unused: this role wires no restic job.
 monitoring_backup_paths:
   - "{{ monitoring_data_path }}"
   - "{{ monitoring_stack_home }}/config"
 
 # Security configuration
+# monitoring_basic_auth_enabled is unused: the templates ship without authentication.
 monitoring_basic_auth_enabled: true
-# vault_prometheus_basic_auth: must be set in vault - no default
-# vault_loki_basic_auth: must be set in vault - no default
-# These will be validated during deployment

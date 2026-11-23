@@ -1,5 +1,4 @@
 ---
-# Adds a third-party apt repository: signing key, one-line source file, cache refresh.
 # common_apt_source_name:     file stem under /etc/apt/sources.list.d (docker -> docker.list)
 # common_apt_source_key_url:  where the signing key is downloaded from
 # common_apt_source_key_path: where the key is stored; it is the source line's signed-by path

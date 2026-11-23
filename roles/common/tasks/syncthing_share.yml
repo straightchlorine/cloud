@@ -1,5 +1,4 @@
 ---
-# This installs Syncthing once and registers each folder when common_syncthing_enabled is set.
 # Callers add their own `when:` for the feature that makes the share worthwhile.
 # common_syncthing_share_folders is a list of folders with the keys id, path, type and ignore.
 # The id is a unique folder id, and the path is the host path to share.

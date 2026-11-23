@@ -105,8 +105,7 @@
 
 - name: Run post-deployment validation
   ansible.builtin.include_tasks: post_deploy_validate.yml
-  # common_start_stack belongs to common, whose defaults are not loaded when a tag-scoped run skips all common includes.
-  # The default mirrors the one in common, as CLAUDE.md allows for cross-role feature flags.
-  # A false value leaves the stack stopped, so its endpoints must not be probed.
+  # common_start_stack belongs to common; a tag-scoped run can skip its defaults
+  # (cross-role flag pattern in CLAUDE.md). A false value leaves the stack stopped.
   when: common_start_stack | default(true) | bool
   tags: [post_validation]

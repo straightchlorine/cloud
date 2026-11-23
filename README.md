@@ -28,12 +28,16 @@ graph LR
             mon["debian-monitoring<br/>Prometheus + Grafana + Loki"]
         end
         gpu["gpu-station<br/>quantum-pipeline VQE"]
+        sup["supervisor-wyse - Dell Wyse<br/>restic pull + watchdog"]
     end
 
+    sbx[("Hetzner Storage Box")]
     hp["centos-honeypot - Hetzner VPS<br/>Cowrie + honeywatch"]
     fleet["fleet cluster - Hetzner k3s<br/>Loki + Prometheus"]
 
     mon -.->|scrapes| dns & media & auto & gpu
+    dns -.->|read-only export pull| sup
+    sup ==>|restic| sbx
     hp -.->|Alloy, tailnet| fleet
 ```
 
@@ -61,6 +65,9 @@ The Kubernetes side - the Hetzner and OCI clusters, the Talos node - lives in
   Docker, Pi-hole and NVIDIA exporters
 - Prepares a GPU host for [quantum-pipeline](https://github.com/straightchlorine/quantum-pipeline)
   benchmark runs, and holds the kernel and NVIDIA stack while one is pending
+- Backs up the fleet to a Hetzner Storage Box: restic push jobs on the hosts
+  that can run the engine, and a read-only pull of the dns Pi's export by
+  `supervisor-wyse`
 - Hardens the CentOS Stream 10 VPS behind
   [honeywatch](https://github.com/straightchlorine/honeywatch): tailnet-only admin
   SSH, SELinux, firewalld, unattended updates
@@ -109,6 +116,7 @@ tailnet. Teardowns are plays as well:
 | `alloy` | Grafana Alloy: the journal and host metrics to the fleet cluster over the tailnet |
 | `honeybench` | CentOS Stream 10 VM for benchmarking honeywatch |
 | `restic` | The restic engine: one hardened unit per backup job |
+| `supervisor` | The backup supervisor: read-only sshfs pulls wired to `roles/restic` jobs, plus a repository freshness watchdog |
 | `backup` | Teardown of the retired coordinator only |
 
 `roles/dns` is the reference role: structure, fail-fast validation, post-deploy
@@ -158,8 +166,8 @@ scenario where the role has one. For what a container cannot prove,
 
 CI is Woodpecker on Codeberg. `.woodpecker/lint.yaml` runs the linters on every
 push; `.woodpecker/test.yaml` runs Molecule for `dns`, `automation`, `media`,
-`honeypot`, `honeybench`, `gpu-qp`, `restic`, `firewall`, `common`, `os`, `hardware` and
-`prometheus-exporters`. A role joins that matrix once its
+`honeypot`, `honeybench`, `gpu-qp`, `restic`, `supervisor`, `firewall`, `common`,
+`os`, `hardware` and `prometheus-exporters`. A role joins that matrix once its
 tests converge the real role rather than fixtures.
 
 ## Documentation

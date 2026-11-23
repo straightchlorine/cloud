@@ -1,7 +1,4 @@
 ---
-# Service management for monitoring stack
-# Manages systemd services for Prometheus, Grafana, Loki, Uptime Kuma
-
 - name: Create Loki systemd service # noqa: var-naming[no-role-prefix]
   ansible.builtin.template:
     src: "{{ role_path }}/../common/templates/systemd-service.j2"
