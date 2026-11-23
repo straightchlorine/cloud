@@ -1,64 +1,98 @@
 ---
 # One entry of supervisor_pulls arrives as supervisor_pull.
-- name: Check the pull's fields
+- name: Check that the pull entry is a mapping
   ansible.builtin.assert:
-    that:
-      - supervisor_pull is mapping
-      - supervisor_pull.name is defined and supervisor_pull.name is match('^[a-z0-9][a-z0-9-]{0,31}\\Z')
-      - supervisor_pull.host is defined and supervisor_pull.host is match('^[A-Za-z0-9][A-Za-z0-9._-]*\\Z')
-      - supervisor_pull.user is defined and supervisor_pull.user is match('^[a-z_][a-z0-9_-]*\\Z')
-      - supervisor_pull.remote_path is defined and supervisor_pull.remote_path is match('^/[A-Za-z0-9._/@+-]*\\Z')
-      - supervisor_pull.source_max_age_hours is defined and supervisor_pull.source_max_age_hours is integer
-      - supervisor_pull.source_max_age_hours >= 1
-      - supervisor_pull.job is defined and supervisor_pull.job is mapping
-    fail_msg: >-
-      supervisor_pulls[{{ supervisor_pull.name if supervisor_pull.name is defined else '?' }}]:
-      needs name (lowercase, digits, hyphen), host, user, an absolute plain remote_path,
-      integer source_max_age_hours >= 1 and a job mapping
+    that: supervisor_pull is mapping
+    fail_msg: "supervisor_pulls: every entry must be a mapping, got {{ supervisor_pull }}"
     quiet: true
 
-- name: Check the optional ssh port
-  ansible.builtin.assert:
-    that: supervisor_pull.port is integer and 1 <= supervisor_pull.port <= 65535
-    fail_msg: "supervisor_pulls[{{ supervisor_pull.name }}]: port must be an integer from 1 to 65535"
-    quiet: true
-  when: supervisor_pull.port is defined
+- name: Check each field of the pull
+  # One item per field, so a failure names the field that is wrong.
+  vars:
+    supervisor_pull_label: "supervisor_pulls[{{ supervisor_pull.name if supervisor_pull.name is defined else '?' }}]"
+  ansible.builtin.fail:
+    msg: "{{ supervisor_pull_label }}.{{ item.field }}: {{ item.msg }}"
+  when: item.fail
+  loop:
+    - field: name
+      msg: needs lowercase letters, digits and hyphens, starting with a letter or digit, at most 32 characters
+      fail: >-
+        {{ not (supervisor_pull.name is defined
+                and supervisor_pull.name is match('^[a-z0-9][a-z0-9-]{0,31}\Z')) }}
+    - field: host
+      msg: needs a host name or IPv4 address
+      fail: >-
+        {{ not (supervisor_pull.host is defined
+                and supervisor_pull.host is match('^[A-Za-z0-9][A-Za-z0-9._-]*\Z')) }}
+    - field: user
+      msg: needs a Linux user name of lowercase letters, digits, underscores and hyphens
+      fail: >-
+        {{ not (supervisor_pull.user is defined
+                and supervisor_pull.user is match('^[a-z_][a-z0-9_-]*\Z')) }}
+    - field: remote_path
+      msg: needs an absolute path of letters, digits and . _ / @ + -
+      fail: >-
+        {{ not (supervisor_pull.remote_path is defined
+                and supervisor_pull.remote_path is match('^/[A-Za-z0-9._/@+-]*\Z')) }}
+    - field: source_max_age_hours
+      msg: needs an integer of at least 1
+      fail: >-
+        {{ not (supervisor_pull.source_max_age_hours is defined and supervisor_pull.source_max_age_hours is integer
+                and supervisor_pull.source_max_age_hours >= 1) }}
+    - field: port
+      msg: needs an integer from 1 to 65535, or no port for 22
+      fail: >-
+        {{ supervisor_pull.port is defined
+           and not (supervisor_pull.port is integer and 1 <= supervisor_pull.port <= 65535) }}
+    - field: key
+      msg: needs a private key; the vault value is empty or still the vault.yml.example placeholder
+      fail: >-
+        {{ not (supervisor_pull.key is defined and supervisor_pull.key is string
+                and 'PRIVATE KEY-----' in supervisor_pull.key) }}
+    - field: known_hosts
+      msg: needs a pinned host key line (ssh-ed25519, ssh-rsa or ecdsa) that is not a placeholder
+      fail: >-
+        {{ not (supervisor_pull.known_hosts is defined and supervisor_pull.known_hosts is string
+                and supervisor_pull.known_hosts
+                    is search('(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+) +[A-Za-z0-9+/=]{20,}')
+                and supervisor_pull.known_hosts is not search('your-|replace|changeme', ignorecase=True)) }}
+    - field: job
+      msg: needs a mapping with the restic job's settings
+      fail: "{{ not (supervisor_pull.job is defined and supervisor_pull.job is mapping) }}"
+  loop_control:
+    label: "{{ item.field }}"
 
-- name: Check the key and the pinned host key
-  ansible.builtin.assert:
-    that:
-      - supervisor_pull.key is defined and supervisor_pull.key is string
-      - "'PRIVATE KEY-----' in supervisor_pull.key"
-      - supervisor_pull.known_hosts is defined and supervisor_pull.known_hosts is string
-      - supervisor_pull.known_hosts is search('(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+) +[A-Za-z0-9+/=]{20,}')
-      - supervisor_pull.known_hosts is not search('your-|replace|changeme', ignorecase=True)
-    fail_msg: >-
-      supervisor_pulls[{{ supervisor_pull.name }}]: key must be a private key (the vault value is a
-      placeholder or empty) and known_hosts must hold a real pinned host key line
-    quiet: true
-
-- name: Check the job leaves the pulled data to the role
+- name: Check each field of the pull's job
   # A pull job's snapshot host and tags default to this host's own, which would file the pulled host's data under it.
-  ansible.builtin.assert:
-    that:
-      - supervisor_pull.job.host is defined
-      - supervisor_pull.job.tags is defined
-      - supervisor_pull.job.name is not defined
-      - supervisor_pull.job.sources is not defined
-      - supervisor_pull.job.fresh is not defined
-    fail_msg: >-
-      supervisor_pulls[{{ supervisor_pull.name }}].job: set host and tags explicitly (else the snapshots carry
-      this host's name and OS), and leave name, sources and fresh to the role
-    quiet: true
-
-- name: Check the job's repository is not a vault.yml.example placeholder
-  # A first deploy runs with restic_init_repository=true, which would start a new history at a placeholder path.
-  ansible.builtin.assert:
-    that: >-
-      supervisor_pull.job.repository is not defined
-      or supervisor_pull.job.repository is not search('your-|replace|changeme', ignorecase=True)
-    fail_msg: "supervisor_pulls[{{ supervisor_pull.name }}].job.repository: still a vault.yml.example placeholder"
-    quiet: true
+  vars:
+    supervisor_pull_label: "supervisor_pulls[{{ supervisor_pull.name }}].job"
+  ansible.builtin.fail:
+    msg: "{{ supervisor_pull_label }}.{{ item.field }}: {{ item.msg }}"
+  when: item.fail
+  loop:
+    - field: host
+      msg: must be set, else the snapshots carry this host's name instead of the pulled host's
+      fail: "{{ supervisor_pull.job.host is not defined }}"
+    - field: tags
+      msg: must be set, else the snapshots carry this host's OS tag instead of the pulled host's
+      fail: "{{ supervisor_pull.job.tags is not defined }}"
+    - field: name
+      msg: must not be set, because the role names the job after the pull
+      fail: "{{ supervisor_pull.job.name is defined }}"
+    - field: sources
+      msg: must not be set, because the role backs up the pull's mount
+      fail: "{{ supervisor_pull.job.sources is defined }}"
+    - field: fresh
+      msg: must not be set, because the role derives it from source_max_age_hours
+      fail: "{{ supervisor_pull.job.fresh is defined }}"
+    - field: repository
+      # A first deploy runs with restic_init_repository=true, which would start a new history at a placeholder path.
+      msg: is still a vault.yml.example placeholder
+      fail: >-
+        {{ supervisor_pull.job.repository is defined
+           and supervisor_pull.job.repository is search('your-|replace|changeme', ignorecase=True) }}
+  loop_control:
+    label: "{{ item.field }}"
 
 - name: Derive the job
   ansible.builtin.include_tasks: pull_facts.yml

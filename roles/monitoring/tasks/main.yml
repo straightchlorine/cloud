@@ -16,7 +16,7 @@
   ansible.builtin.include_tasks: repo_setup.yml
   tags: [packages, repositories]
 
-- name: Install monitoring packages using common package management
+- name: Install the monitoring packages
   ansible.builtin.include_role:
     name: common
     tasks_from: packages

@@ -1,6 +1,7 @@
 ---
 # Each case overrides one field of an otherwise valid configuration (../shared/vars.yml), so the failure it
-# expects can only come from that field.
+# expects can only come from that field. single: true asserts that exactly one item of a looped check failed,
+# so the message names that field and no other.
 molecule_case_defaults:
   supervisor_pulls: ["{{ molecule_pull }}"]
   supervisor_watch: "{{ supervisor_watch_ok }}"
@@ -16,6 +17,8 @@ molecule_job_zero_retention: >-
   {{ molecule_pull.job | combine({'retention': {'daily': 0, 'weekly': 0, 'monthly': 0, 'yearly': 0}}) }}
 molecule_job_placeholder_repository: >-
   {{ molecule_pull.job | combine({'repository': 'sftp:hetzner-storage:/home/replace-with-sftp-pwd/dns'}) }}
+molecule_job_with_name: "{{ molecule_pull.job | combine({'name': 'other'}) }}"
+molecule_pull_without_job: "{{ molecule_pull | dict2items | rejectattr('key', 'eq', 'job') | items2dict }}"
 molecule_placeholder_known_hosts: 192.168.20.10 ssh-ed25519 AAAAreplaceAAAAAAAAAAAAAAAAAAAAAAAA
 
 molecule_cases:
@@ -28,48 +31,88 @@ molecule_cases:
   - id: mount-root-bad
     expect: "supervisor_pull_mount_root: needs an absolute path"
     supervisor_pull_mount_root: "/mnt/restic pull"
+  - id: pull-not-a-mapping
+    expect: "supervisor_pulls: every entry must be a mapping"
+    supervisor_pulls: [dns]
   - id: duplicate-pull-names
-    expect: "supervisor_pulls and supervisor_watch: names must be unique"
+    expect: "supervisor_pulls: names must be unique; repeated: dns"
+    single: true
     supervisor_pulls: ["{{ molecule_pull }}", "{{ molecule_pull }}"]
+  - id: duplicate-watch-names
+    expect: "supervisor_watch: names must be unique; repeated: dns"
+    single: true
+    supervisor_watch: "{{ supervisor_watch_ok + supervisor_watch_ok }}"
   - id: pull-name-bad
-    expect: "supervisor_pulls[Dns]: needs name"
+    expect: "supervisor_pulls[Dns].name: needs lowercase letters"
+    single: true
     supervisor_pulls: ["{{ molecule_pull | combine({'name': 'Dns'}) }}"]
+  - id: pull-host-bad
+    expect: "supervisor_pulls[dns].host: needs a host name or IPv4 address"
+    single: true
+    supervisor_pulls: ["{{ molecule_pull | combine({'host': 'zero host'}) }}"]
+  - id: pull-user-bad
+    expect: "supervisor_pulls[dns].user: needs a Linux user name"
+    single: true
+    supervisor_pulls: ["{{ molecule_pull | combine({'user': 'Ansible'}) }}"]
   - id: pull-remote-path-relative
-    expect: "supervisor_pulls[dns]: needs name"
+    expect: "supervisor_pulls[dns].remote_path: needs an absolute path"
+    single: true
     supervisor_pulls: ["{{ molecule_pull | combine({'remote_path': 'home/ansible'}) }}"]
   - id: pull-max-age-zero
-    expect: "supervisor_pulls[dns]: needs name"
+    expect: "supervisor_pulls[dns].source_max_age_hours: needs an integer of at least 1"
+    single: true
     supervisor_pulls: ["{{ molecule_pull | combine({'source_max_age_hours': 0}) }}"]
+  - id: pull-port-bad
+    expect: "supervisor_pulls[dns].port: needs an integer from 1 to 65535"
+    single: true
+    supervisor_pulls: ["{{ molecule_pull | combine({'port': 70000}) }}"]
   - id: pull-key-not-private
-    expect: "supervisor_pulls[dns]: key must be a private key"
+    expect: "supervisor_pulls[dns].key: needs a private key"
+    single: true
     supervisor_pulls: ["{{ molecule_pull | combine({'key': 'your-private-key'}) }}"]
   - id: pull-known-hosts-placeholder
-    expect: "supervisor_pulls[dns]: key must be a private key"
+    expect: "supervisor_pulls[dns].known_hosts: needs a pinned host key line"
+    single: true
     supervisor_pulls: ["{{ molecule_pull | combine({'known_hosts': molecule_placeholder_known_hosts}) }}"]
+  - id: pull-job-missing
+    expect: "supervisor_pulls[dns].job: needs a mapping"
+    single: true
+    supervisor_pulls: ["{{ molecule_pull_without_job }}"]
   - id: pull-job-host-missing
-    expect: "supervisor_pulls[dns].job: set host and tags explicitly"
+    expect: "supervisor_pulls[dns].job.host: must be set"
+    single: true
     supervisor_pulls: ["{{ molecule_pull | combine({'job': molecule_job_without_host}) }}"]
   - id: pull-job-tags-missing
-    expect: "supervisor_pulls[dns].job: set host and tags explicitly"
+    expect: "supervisor_pulls[dns].job.tags: must be set"
+    single: true
     supervisor_pulls: ["{{ molecule_pull | combine({'job': molecule_job_without_tags}) }}"]
+  - id: pull-job-name-given
+    expect: "supervisor_pulls[dns].job.name: must not be set"
+    single: true
+    supervisor_pulls: ["{{ molecule_pull | combine({'job': molecule_job_with_name}) }}"]
   - id: pull-job-sources-given
-    expect: "supervisor_pulls[dns].job: set host and tags explicitly"
+    expect: "supervisor_pulls[dns].job.sources: must not be set"
+    single: true
     supervisor_pulls: ["{{ molecule_pull | combine({'job': molecule_job_with_sources}) }}"]
+  - id: pull-job-repository-placeholder
+    expect: "supervisor_pulls[dns].job.repository: is still a vault.yml.example placeholder"
+    single: true
+    supervisor_pulls: ["{{ molecule_pull | combine({'job': molecule_job_placeholder_repository}) }}"]
   - id: pull-job-retention-bad
     expect: "restic_job.retention: needs integer"
     supervisor_pulls: ["{{ molecule_pull | combine({'job': molecule_job_zero_retention}) }}"]
+  - id: watch-not-a-mapping
+    expect: "supervisor_watch: every entry must be a mapping"
+    supervisor_watch: [dns]
   - id: watch-name-bad
-    expect: "supervisor_watch[Dns]: needs name"
+    expect: "supervisor_watch[Dns].name: needs lowercase letters"
+    single: true
     supervisor_watch: [{ name: Dns, path: /home/backup/restic-repos/dns, max_age_hours: 30 }]
   - id: watch-path-relative
-    expect: "supervisor_watch[dns]: needs name"
+    expect: "supervisor_watch[dns].path: needs the repository's absolute path"
+    single: true
     supervisor_watch: [{ name: dns, path: home/backup/restic-repos/dns, max_age_hours: 30 }]
   - id: watch-limit-under-24
-    expect: "supervisor_watch[dns]: needs name"
+    expect: "supervisor_watch[dns].max_age_hours: needs an integer of at least 24"
+    single: true
     supervisor_watch: [{ name: dns, path: /home/backup/restic-repos/dns, max_age_hours: 12 }]
-  - id: pull-port-bad
-    expect: "supervisor_pulls[dns]: port must be"
-    supervisor_pulls: ["{{ molecule_pull | combine({'port': 70000}) }}"]
-  - id: pull-job-repository-placeholder
-    expect: "supervisor_pulls[dns].job.repository: still a vault.yml.example placeholder"
-    supervisor_pulls: ["{{ molecule_pull | combine({'job': molecule_job_placeholder_repository}) }}"]

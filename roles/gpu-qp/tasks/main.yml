@@ -21,7 +21,7 @@
   ansible.builtin.import_tasks: guard.yml
   tags: [always, bench-guard]
 
-- name: Include common package management
+- name: Install the gpu-qp packages
   ansible.builtin.include_role:
     name: common
     tasks_from: packages

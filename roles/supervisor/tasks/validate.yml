@@ -28,15 +28,6 @@
     quiet: true
   tags: [validation]
 
-- name: Require unique pull and watch names
-  ansible.builtin.assert:
-    that:
-      - supervisor_pulls | map(attribute='name') | unique | length == supervisor_pulls | length
-      - supervisor_watch | map(attribute='name') | unique | length == supervisor_watch | length
-    fail_msg: "supervisor_pulls and supervisor_watch: names must be unique"
-    quiet: true
-  tags: [validation]
-
 - name: Validate each pull before anything deploys
   ansible.builtin.include_tasks: validate_pull.yml
   loop: "{{ supervisor_pulls }}"
@@ -51,4 +42,22 @@
   loop_control:
     loop_var: supervisor_watch_entry
     label: "{{ supervisor_watch_entry.name if supervisor_watch_entry.name is defined else '?' }}"
+  tags: [validation]
+
+- name: Require unique names
+  # It runs after the per-entry checks, which make sure every entry has a name.
+  ansible.builtin.fail:
+    msg: "{{ item.list }}: names must be unique; repeated: {{ item.dupes | join(', ') }}"
+  when: item.dupes | length > 0
+  loop:
+    - list: supervisor_pulls
+      dupes: >-
+        {{ supervisor_pulls | map(attribute='name') | community.general.counter | dict2items
+           | selectattr('value', 'gt', 1) | map(attribute='key') | list }}
+    - list: supervisor_watch
+      dupes: >-
+        {{ supervisor_watch | map(attribute='name') | community.general.counter | dict2items
+           | selectattr('value', 'gt', 1) | map(attribute='key') | list }}
+  loop_control:
+    label: "{{ item.list }}"
   tags: [validation]

@@ -1,15 +1,35 @@
 ---
 # One entry of supervisor_watch arrives as supervisor_watch_entry.
-- name: Check the watched repository
+- name: Check that the watch entry is a mapping
   ansible.builtin.assert:
-    that:
-      - supervisor_watch_entry is mapping
-      - supervisor_watch_entry.name is defined and supervisor_watch_entry.name is match('^[a-z0-9][a-z0-9-]{0,31}\\Z')
-      - supervisor_watch_entry.path is defined and supervisor_watch_entry.path is match('^/[A-Za-z0-9._/@+-]+\\Z')
-      - supervisor_watch_entry.max_age_hours is defined and supervisor_watch_entry.max_age_hours is integer
-      - supervisor_watch_entry.max_age_hours >= 24
-    fail_msg: >-
-      supervisor_watch[{{ supervisor_watch_entry.name if supervisor_watch_entry.name is defined else '?' }}]:
-      needs name (lowercase, digits, hyphen), an absolute plain repository path on the Storage Box and integer
-      max_age_hours >= 24 (the listing carries no year or time zone, so a tighter limit would flap)
+    that: supervisor_watch_entry is mapping
+    fail_msg: "supervisor_watch: every entry must be a mapping, got {{ supervisor_watch_entry }}"
     quiet: true
+
+- name: Check each field of the watched repository
+  # One item per field, so a failure names the field that is wrong.
+  vars:
+    supervisor_watch_label: >-
+      supervisor_watch[{{ supervisor_watch_entry.name if supervisor_watch_entry.name is defined else '?' }}]
+  ansible.builtin.fail:
+    msg: "{{ supervisor_watch_label }}.{{ item.field }}: {{ item.msg }}"
+  when: item.fail
+  loop:
+    - field: name
+      msg: needs lowercase letters, digits and hyphens, starting with a letter or digit, at most 32 characters
+      fail: >-
+        {{ not (supervisor_watch_entry.name is defined
+                and supervisor_watch_entry.name is match('^[a-z0-9][a-z0-9-]{0,31}\Z')) }}
+    - field: path
+      msg: needs the repository's absolute path on the Storage Box, of letters, digits and . _ / @ + -
+      fail: >-
+        {{ not (supervisor_watch_entry.path is defined
+                and supervisor_watch_entry.path is match('^/[A-Za-z0-9._/@+-]+\Z')) }}
+    - field: max_age_hours
+      # The listing carries no year or time zone, so a limit under a day would flap.
+      msg: needs an integer of at least 24
+      fail: >-
+        {{ not (supervisor_watch_entry.max_age_hours is defined and supervisor_watch_entry.max_age_hours is integer
+                and supervisor_watch_entry.max_age_hours >= 24) }}
+  loop_control:
+    label: "{{ item.field }}"
