@@ -19,7 +19,7 @@
   ansible.builtin.assert:
     that:
       - >-
-        molecule_bodies.stdout is search('broken backup FAILED.*source missing: /srv/molecule-missing')
+        molecule_bodies.stdout is search('broken backup FAILED.*source unreadable: /srv/molecule-missing')
       - molecule_bodies.stdout is search('stale backup FAILED.*not updated in the last 1 h')
       - molecule_bodies.stdout is search('partial backup FAILED.*prune failed')
 
@@ -59,8 +59,8 @@
         '[0-9]+s\^Files: [0-9,]+ new, [0-9,]+ changed\^Unreadable: /srv/molecule-src/private/secret$')
       - >-
         molecule_bodies.stdout is search(
-        'broken backup FAILED \(exit-code/1\)\|restic-job: FAILED: source missing: /srv/molecule-missing'
-        ' \(after [0-9]+s\)\^')
+        'broken backup FAILED \(exit-code/1\)\|restic-job: FAILED: source unreadable: /srv/molecule-missing'
+        ' \(No such file or directory\) \(after [0-9]+s\)\^')
       - molecule_bodies.stdout is not search('(ok|partial) backup ok.*Storage Box')
 
 # A run whose backup output has no summary object (a changed restic, an old script) leaves no summary line, and

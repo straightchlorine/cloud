@@ -55,6 +55,7 @@ typo'd path cannot silently start an empty history.
 | max_age_hours | default 30 | the freshness check alerts past this age of the last good run; a gated job (`skip_metered` or `skip_on_battery`) needs >= 24 |
 | skip_metered | default `false` | boolean; skip runs while NetworkManager reports a metered link (see Gated jobs) |
 | skip_on_battery | default `false` | boolean; skip runs while a battery reports Discharging (see Gated jobs) |
+| skip_if_recent | default `false` | boolean; skip a run while the last good run is under 20 h old, so a schedule with a second daily time retries a failed night without backing up twice (see Gated jobs) |
 | ignore_inode | default `false` | boolean; passes `--ignore-inode`, so a file counts as changed only by mtime and size. For sources whose inode numbers are not stable, such as an sshfs mount (`roles/supervisor` sets it on its pull jobs) |
 | metered_connections | default `[]` | single-line NetworkManager connection names (usually the SSID), no control characters, treated as metered; needs `skip_metered: true` |
 
@@ -158,9 +159,10 @@ snapshots, so do not run it on a repository that already holds a `keep` pin. Run
 ## Gated jobs
 
 A laptop that is often tethered to a phone or unplugged sets `skip_metered: true` and/or `skip_on_battery: true`.
-One gate, `restic-job gate <job>`, serves both schedulers: the systemd unit carries it as `ExecCondition=`, and the
-cron wrapper runs it first. A skip leaves the unit inactive (systemd) or a line in the cron log, and sends no ntfy
-message. The gate skips when:
+A job that should retry a failed night sets `skip_if_recent: true` and a second daily time in its schedule
+(`*-*-* 04,06:00:00`): after a good run the second time is skipped. One gate, `restic-job gate <job>`, serves
+both schedulers: the systemd unit carries it as `ExecCondition=`, and the cron wrapper runs it first. A skip leaves
+the unit inactive (systemd) or a line in the cron log, and sends no ntfy message. The gate skips when:
 
 - the last good run is under 20 h old;
 - `skip_on_battery` is set and a battery reports `Discharging`: every `/sys/class/power_supply/*` of type `Battery`

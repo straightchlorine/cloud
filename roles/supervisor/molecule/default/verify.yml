@@ -59,6 +59,8 @@
           - "'Where=/mnt/restic-pull/dns' in unit"
           - "'Type=fuse.sshfs' in unit"
           - "'Options=ro,allow_other,' in unit"
+          - unit is not search('(?m)^Options=.*reconnect')
+          - "'TimeoutSec=600s' in unit"
           - "'IdentityFile=/etc/supervisor/dns-pull.key' in unit"
           - "'UserKnownHostsFile=/etc/supervisor/dns-pull.known_hosts' in unit"
           - "'StrictHostKeyChecking=yes' in unit"
@@ -78,6 +80,7 @@
           - "'RESTIC_JOB_HOST=dns' in env.splitlines()"
           - env is search("RESTIC_JOB_TAGS='debian-13'")
           - "'RESTIC_JOB_IGNORE_INODE=1' in env.splitlines()"
+          - "'RESTIC_JOB_SKIP_IF_RECENT=1' in env.splitlines()"
         fail_msg: "job env or sources wrong:\n{{ env }}"
         quiet: true
 

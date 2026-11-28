@@ -25,6 +25,13 @@ supervisor_libexec_dir: /usr/local/libexec/supervisor
 # Runs after the restic freshness check (12:00) and after the nightly jobs, so a night's missed run shows the same day.
 supervisor_watch_schedule: "*-*-* 12:30:00"
 
+# TCP from a Wi-Fi remote can stall for minutes and then recover, so both limits sit well above the stalls of
+# almost four minutes seen from the dns Pi. The mount waits this long before it fails, and ssh drops a connection
+# that stays silent for interval x count seconds.
+supervisor_pull_mount_timeout: 600s
+supervisor_pull_alive_interval: 15
+supervisor_pull_alive_count: 40
+
 # The environment of the deploy-time watchdog run. It sends no ntfy alert: the play output shows what it found
 # and the daily timer alerts. Molecule adds its sftp stub and canned watch lists here.
 supervisor_watch_check_env:

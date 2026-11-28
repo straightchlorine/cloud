@@ -99,7 +99,7 @@ molecule_cases:
     expect: "restic_job.metered_connections: needs a list"
   - id: 32
     patch: { skip_metered: true, max_age_hours: 23 }
-    expect: "restic_job.max_age_hours: a skip_metered or skip_on_battery job backs up once per 20 h,"
+    expect: "restic_job.max_age_hours: a skip_metered, skip_on_battery or skip_if_recent job backs up once per 20 h,"
   - id: 33
     patch: { sources: ["/srv/a\"b"] }
     expect: "restic_job.sources: paths must not contain whitespace, quotes, backslashes or %"
@@ -210,7 +210,7 @@ molecule_cases:
   - { id: 59, patch: { skip_on_battery: "yes" }, expect: "restic_job.skip_on_battery:" }
   - id: 60
     patch: { skip_on_battery: true, max_age_hours: 23 }
-    expect: "restic_job.max_age_hours: a skip_metered or skip_on_battery job backs up once per 20 h,"
+    expect: "restic_job.max_age_hours: a skip_metered, skip_on_battery or skip_if_recent job backs up once per 20 h,"
   - id: 61
     file: validate.yml
     min_free: 0
@@ -246,6 +246,10 @@ molecule_cases:
     expect: "restic_job.tags: must not list the job name, which every snapshot carries anyway"
   - { id: 73, patch: { tags: [keep] }, expect: "restic_job.tags: 'keep' is reserved for pinning a snapshot by hand" }
   - { id: 75, patch: { ignore_inode: "yes" }, expect: "restic_job.ignore_inode: needs true or false" }
+  - { id: 76, patch: { skip_if_recent: "yes" }, expect: "restic_job.skip_if_recent: needs true or false" }
+  - id: 77
+    patch: { skip_if_recent: true, max_age_hours: 23 }
+    expect: "restic_job.max_age_hours: a skip_metered, skip_on_battery or skip_if_recent job backs up once per 20 h,"
   - id: 74
     patch: { legacy_name: Old_Name }
     expect: "restic_job.legacy_name: must match ^[a-z0-9][a-z0-9-]{0,31}$"

@@ -20,7 +20,25 @@
           - cron
           - logrotate
           - fail2ban
+          - openssh-server
         state: present
+      become: true
+
+    # The container shares the host's network, and rootless podman cannot bind a port below 1024, so the sshd the
+    # keepalive handler reloads listens on a high loopback port instead of 22.
+    - name: Move sshd off port 22
+      ansible.builtin.copy:
+        content: "Port 22923\nListenAddress 127.0.0.1\n"
+        dest: /etc/ssh/sshd_config.d/99-molecule-port.conf
+        mode: "0644"
+      become: true
+
+    - name: Stop the socket activation that would bind port 22
+      ansible.builtin.systemd_service:
+        name: ssh.socket
+        state: stopped
+        enabled: false
+        masked: true
       become: true
 
     - name: Render a compose file with a stale service the converge must drop

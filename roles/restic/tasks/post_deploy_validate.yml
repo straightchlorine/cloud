@@ -128,7 +128,8 @@
   ansible.builtin.set_fact:
     restic_deploy_lines: >-
       {{ [restic_when]
-         + (['At most one run per 20 h; only ' ~ restic_gate | join(' and ')] if restic_gate else [])
+         + (['At most one run per 20 h' ~ ('; only ' ~ restic_gate | join(' and ') if restic_gate else '')]
+            if restic_gate or restic_job_cfg.skip_if_recent else [])
          + [('Last snapshot (' ~ restic_snap.short_id ~ ') at ' ~ restic_snap.time[:16] | replace('T', ' ')
              ~ ((', ' ~ restic_snap.summary.total_bytes_processed | filesizeformat(true))
                 if 'summary' in restic_snap else ''))

@@ -23,6 +23,19 @@ Schema, with an example: `defaults/main.yml`. The wiring for the Wyse: `inventor
 4. `StopWhenUnneeded=yes` unmounts when the job ends. The unit has no `[Install]` section, so nothing
    mounts at boot.
 
+### When a run fails
+
+A pull job is gated (`skip_if_recent`): its schedule carries a second daily time, which runs only when no good run
+happened in the last 20 h. A night whose first run fails, because the remote was too slow to start its SFTP server
+within `supervisor_pull_mount_timeout` for example, is retried a few hours later, and a good night backs up once.
+The same gate skips a manual `systemctl start restic-job@<job>` after a good run; to force one, remove
+`/var/lib/restic/<job>.ok` first.
+
+The mount has no sshfs `reconnect`. A connection that stalls longer than `supervisor_pull_alive_interval` times
+`supervisor_pull_alive_count` seconds fails the run, and the remote's sshd drops the session within minutes
+(`common_sshd_client_alive_interval` times `common_sshd_client_alive_count_max`) instead of holding it in
+memory until TCP gives up.
+
 ## What a deploy proves
 
 `post_deploy_validate.yml` mounts each pull read-only and checks that a write is refused. A pull with no good

@@ -28,6 +28,11 @@ firewall_ssh_sources:
   - 192.168.100.10  # station-arch, read-only checks
   - "{{ hostvars['supervisor-wyse'].ansible_host }}"  # backup supervisor's sshfs pull and watchdog
 
+# Syncthing's local discovery multicasts every 20 s from each device on the LAN. Dropping it with its own rule keeps
+# ufw from logging every packet, which would write the kernel log to the SD card around the clock.
+firewall_rules:
+  - {rule: deny, port: 21027, proto: udp, comment: "Syncthing local discovery, dropped without logging"}
+
 firewall_common_ports:
   - {port: 53, comment: "Pi-hole DNS", proto: "udp"}
   - {port: 53, comment: "Pi-hole DNS", proto: "tcp"}

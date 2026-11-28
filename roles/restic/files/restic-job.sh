@@ -113,7 +113,7 @@ due() {
 
 run_job() {
     load "$1"
-    local p f rc i warn=0 steps=backup out line sum snap='' new changed added stored scanned secs kept='' removed=''
+    local p f err rc i warn=0 steps=backup out line sum snap='' new changed added stored scanned secs kept='' removed=''
     local unreadable=0 groups keep_part drop_part
     local -a src fresh keep
     SECONDS=0
@@ -130,9 +130,11 @@ run_job() {
     mapfile -t src <"$conf/$job.sources"
     ((${#src[@]})) || die "$conf/$job.sources is empty"
     for p in "${src[@]}"; do
-        [[ -e $p ]] || die "source missing: $p"
+        # stat names the reason, such as a FUSE mount whose server went away ("Transport endpoint is not connected").
+        err=$(stat -- "$p" 2>&1 >/dev/null) || die "source unreadable: $p (${err##*: })"
         if [[ -d $p && -z $(find "$p" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
-            die "source is an empty directory (not mounted?): $p"
+            mountpoint -q -- "$p" && die "source is a mounted but empty directory: $p"
+            die "source is an empty directory with nothing mounted on it: $p"
         fi
     done
     # Each path:hours pair names data another job writes, such as a database dump, that must be recent.
@@ -403,7 +405,7 @@ gate() {
     die_rc=255 # exit 1 would read as a skip; a missing job must fail the unit
     load "$1"
     die_rc=1
-    # The timer of a gated job fires hourly, and this check lets a run through at most once per 20 h.
+    # A gated job's timer fires more than once a day, and this check lets a run through at most once per 20 h.
     [[ -e $state/$job.ok ]] && ! older "$state/$job.ok" 1200 && skip "last good run is under 20 h old"
     if ((RESTIC_JOB_SKIP_ON_BATTERY)); then
         on_ac || skip "the battery is discharging (on battery)"
@@ -445,7 +447,7 @@ cron_job() {
         exit 0
     }
     reopen_log "$logf"
-    if ((RESTIC_JOB_SKIP_METERED || RESTIC_JOB_SKIP_ON_BATTERY)); then
+    if ((RESTIC_JOB_SKIP_METERED || RESTIC_JOB_SKIP_ON_BATTERY || RESTIC_JOB_SKIP_IF_RECENT)); then
         line=$( (gate "$job") 2>&1)
         rc=$?
         if ((rc == 1)); then

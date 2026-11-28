@@ -30,12 +30,13 @@ supervisor_pulls:
       ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO+TxJmiI9oxp6mEMwmkTo16qNP5b3JCnd6XraeG4Cv+
     # The pull starts after the dns export (dns_backup_schedule_hour and _minute) and before the dns reboot
     # (common_auto_updates_reboot_time). The job refuses a source untouched for over a day plus slack.
+    # The second time in the schedule retries a failed night; the role skips it after a good run.
     source_max_age_hours: 26
     job:
       # The path as the sub-account sees it (sftp, then pwd), not the main account's.
       repository: "sftp:hetzner-storage:{{ vault_restic_storage_base_supervisor_wyse }}/dns"
       password: "{{ vault_restic_dns_password }}"
-      schedule: "*-*-* 04:00:00"
+      schedule: "*-*-* 04,06:00:00"
       timeout: 1h
       memory_max_mib: 512
       retention: { daily: 14, weekly: 8, monthly: 12, yearly: 3 }

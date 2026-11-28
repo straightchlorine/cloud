@@ -11,7 +11,7 @@ ReadWritePaths={{ restic_cache_dir }}
 {% if not restic_job_sftp %}
 ReadWritePaths={{ restic_job_cfg.repository }}
 {% endif %}
-{% if restic_job_cfg.skip_metered or restic_job_cfg.skip_on_battery %}
+{% if restic_job_cfg.skip_metered or restic_job_cfg.skip_on_battery or restic_job_cfg.skip_if_recent %}
 # Exit 1-254 skips the run without failing the unit; 255 or a signal fails it.
 ExecCondition=/usr/local/libexec/restic/restic-job gate %i
 {% endif %}

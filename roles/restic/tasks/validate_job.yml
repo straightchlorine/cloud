@@ -150,6 +150,12 @@
     fail_msg: "restic_job.ignore_inode: needs true or false"
     quiet: true
 
+- name: Check the recent-run switch
+  ansible.builtin.assert:
+    that: restic_job_cfg.skip_if_recent is boolean
+    fail_msg: "restic_job.skip_if_recent: needs true or false"
+    quiet: true
+
 - name: Check the battery switch
   ansible.builtin.assert:
     that: restic_job_cfg.skip_on_battery is boolean
@@ -285,9 +291,11 @@
 
 - name: Check a gated job's freshness limit outlasts its 20 h backup interval
   ansible.builtin.assert:
-    that: not (restic_job_cfg.skip_metered or restic_job_cfg.skip_on_battery) or restic_job_cfg.max_age_hours >= 24
+    that: >-
+      not (restic_job_cfg.skip_metered or restic_job_cfg.skip_on_battery or restic_job_cfg.skip_if_recent)
+      or restic_job_cfg.max_age_hours >= 24
     fail_msg: >-
-      restic_job.max_age_hours: a skip_metered or skip_on_battery job backs up once per 20 h,
+      restic_job.max_age_hours: a skip_metered, skip_on_battery or skip_if_recent job backs up once per 20 h,
       so the limit must be >= 24
     quiet: true
 

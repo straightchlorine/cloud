@@ -1,0 +1,16 @@
+---
+# sshd's default ClientAliveInterval of 0 never asks a silent client whether it is still there. A connection whose
+# client died is then held until TCP gives up, with its processes in memory. On a small board, the sessions an
+# interrupted backup pull leaves behind pile up that way.
+- name: Make sshd drop clients that stopped answering
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible: roles/common/tasks/sshd_keepalive.yml
+      ClientAliveInterval {{ common_sshd_client_alive_interval }}
+      ClientAliveCountMax {{ common_sshd_client_alive_count_max }}
+    dest: /etc/ssh/sshd_config.d/20-client-alive.conf
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  notify: Reload sshd

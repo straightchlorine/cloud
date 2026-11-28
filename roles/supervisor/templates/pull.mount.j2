@@ -13,5 +13,6 @@ Where={{ supervisor_pull_mountpoint }}
 Type=fuse.sshfs
 # root mounts, so allow_other lets the restic user read without /etc/fuse.conf's user_allow_other.
 # ro is only the client's view; the remote key is forced to sftp-server -R.
-Options=ro,allow_other,reconnect,{{ 'Port=' ~ supervisor_pull.port ~ ',' if supervisor_pull.port is defined else '' }}ServerAliveInterval=15,ServerAliveCountMax=3,IdentityFile={{ supervisor_config_dir }}/{{ supervisor_pull.name }}-pull.key,IdentitiesOnly=yes,UserKnownHostsFile={{ supervisor_config_dir }}/{{ supervisor_pull.name }}-pull.known_hosts,GlobalKnownHostsFile=/dev/null,StrictHostKeyChecking=yes,BatchMode=yes,ConnectTimeout=20
-TimeoutSec=60
+# No reconnect: each run mounts afresh, and reconnecting a stalled mount opens session after session on the remote.
+Options=ro,allow_other,{{ 'Port=' ~ supervisor_pull.port ~ ',' if supervisor_pull.port is defined else '' }}ServerAliveInterval={{ supervisor_pull_alive_interval }},ServerAliveCountMax={{ supervisor_pull_alive_count }},IdentityFile={{ supervisor_config_dir }}/{{ supervisor_pull.name }}-pull.key,IdentitiesOnly=yes,UserKnownHostsFile={{ supervisor_config_dir }}/{{ supervisor_pull.name }}-pull.known_hosts,GlobalKnownHostsFile=/dev/null,StrictHostKeyChecking=yes,BatchMode=yes,ConnectTimeout=20
+TimeoutSec={{ supervisor_pull_mount_timeout }}

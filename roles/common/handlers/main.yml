@@ -57,3 +57,18 @@
     name: zramswap
     state: restarted
   become: true
+
+# Both listen to one notification and run in this order, so a configuration sshd rejects never reaches a reload.
+- name: Check the sshd configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+  become: true
+  listen: Reload sshd
+
+- name: Reload ssh.service
+  # Connections already open keep the settings they started with.
+  ansible.builtin.systemd_service:
+    name: ssh.service
+    state: reloaded
+  become: true
+  listen: Reload sshd

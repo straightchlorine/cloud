@@ -24,13 +24,13 @@
     that:
       - molecule_broken.stdout_lines[-1] == 'rc=1'
       - >-
-        molecule_log is search('restic-job: FAILED: source missing: /srv/molecule-missing')
+        molecule_log is search('restic-job: FAILED: source unreadable: /srv/molecule-missing')
       - >-
         molecule_log is search('restic-job: exit 1$')
       - molecule_ntfy is search('crbroken backup FAILED \(exit-code/1\)\|high')
       - >-
-        molecule_body is search('crbroken backup FAILED \(exit-code/1\)\|restic-job: FAILED: source missing: '
-        '/srv/molecule-missing \(after [0-9]+s\)\^')
+        molecule_body is search('crbroken backup FAILED \(exit-code/1\)\|restic-job: FAILED: source unreadable: '
+        '/srv/molecule-missing \(No such file or directory\) \(after [0-9]+s\)\^')
 
 - name: Rotate the log when it is over 1 MiB
   ansible.builtin.shell: |

@@ -11,6 +11,11 @@ common_cloud_init_disabled: false
 common_fail2ban_enabled: true
 common_fail2ban_ssh_maxretry: 3
 common_fail2ban_ssh_bantime: 600
+# sshd asks a silent client every interval seconds and drops it after count unanswered asks. The product must
+# outlast a stalled but healthy connection: TCP from the Wi-Fi dns Pi to other VLANs has stalled for almost four
+# minutes.
+common_sshd_client_alive_interval: 30
+common_sshd_client_alive_count_max: 20
 
 # Automatic reboot is off by default and each host opts in.
 # The default reboot time leaves room for a nightly restic run, and an interrupted run is reported by restic-job

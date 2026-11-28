@@ -33,6 +33,11 @@
         name: common
         tasks_from: logrotate
 
+    - name: Make sshd drop dead client connections
+      ansible.builtin.include_role:
+        name: common
+        tasks_from: sshd_keepalive
+
     - name: Re-apply the base helpers
       ansible.builtin.include_role:
         name: common

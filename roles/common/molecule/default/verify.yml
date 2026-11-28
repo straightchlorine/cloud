@@ -131,3 +131,19 @@
         molecule_paths:
           - {path: /tmp/molecule-teardown-file-1, state: absent}
           - {path: /tmp/molecule-teardown-file-2, state: absent}
+
+    # sshd -T prints the configuration sshd would run with, so the drop-in must win over the defaults.
+    - name: Read the configuration sshd runs with
+      ansible.builtin.command: /usr/sbin/sshd -T
+      become: true
+      changed_when: false
+      register: common_sshd_effective
+
+    - name: Assert sshd drops a client that stops answering
+      ansible.builtin.assert:
+        that:
+          - "'clientaliveinterval 30' in common_sshd_effective.stdout_lines"
+          - "'clientalivecountmax 20' in common_sshd_effective.stdout_lines"
+        fail_msg: >-
+          {{ common_sshd_effective.stdout_lines | select('search', '^clientalive') | list }}
+        quiet: true

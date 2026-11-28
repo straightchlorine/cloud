@@ -5,6 +5,9 @@
 - name: Configure fail2ban for SSH protection
   ansible.builtin.include_tasks: fail2ban.yml
 
+- name: Make sshd drop dead client connections
+  ansible.builtin.include_tasks: sshd_keepalive.yml
+
 - name: Set timezone
   community.general.timezone:
     name: "{{ timezone }}"

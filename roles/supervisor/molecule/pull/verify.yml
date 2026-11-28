@@ -51,8 +51,36 @@
         fail_msg: "snapshots after converge: {{ molecule_deploy_snapshots.stdout }}"
         quiet: true
 
-    - name: Run the pull job
+    # The deploy's first snapshot is minutes old, so the schedule's second time must not back up again.
+    - name: Start the pull job right after a good run
       ansible.builtin.command: systemctl start restic-job@dns.service
+      changed_when: true
+
+    - name: Read the skipped run
+      ansible.builtin.shell: >-
+        set -o pipefail; systemctl show -p Result -p ActiveState restic-job@dns.service;
+        journalctl -u restic-job@dns.service --no-pager -o cat | grep -c 'skipped: last good run is under 20 h old';
+        /usr/local/libexec/restic/restic-job exec dns snapshots --json
+        | python3 -c 'import json,sys;print(len(json.load(sys.stdin)))'
+      args:
+        executable: /bin/bash
+      register: molecule_gated
+      changed_when: false
+
+    # systemd records a skip by ExecCondition= as the result exec-condition, which does not trigger OnFailure=.
+    - name: Assert the gate skipped it without a failure or a snapshot
+      ansible.builtin.assert:
+        that:
+          - "'Result=exec-condition' in molecule_gated.stdout_lines"
+          - "'ActiveState=inactive' in molecule_gated.stdout_lines"
+          - molecule_gated.stdout_lines[-2] | int >= 1
+          - molecule_gated.stdout_lines[-1] == '1'
+        fail_msg: "gated run: {{ molecule_gated.stdout_lines }}"
+        quiet: true
+
+    # Each run below needs to get past the gate, as the first run of a night does.
+    - name: Run the pull job
+      ansible.builtin.shell: rm -f /var/lib/restic/dns.ok && systemctl start restic-job@dns.service
       changed_when: true
 
     - name: List the new snapshot
@@ -95,7 +123,7 @@
       changed_when: true
 
     - name: Run the pull job on the stale export
-      ansible.builtin.command: systemctl start restic-job@dns.service
+      ansible.builtin.shell: rm -f /var/lib/restic/dns.ok && systemctl start restic-job@dns.service
       register: molecule_stale
       changed_when: false
       failed_when: false
@@ -141,7 +169,7 @@
       changed_when: true
 
     - name: Back up the tree over a mount that restic walks itself
-      ansible.builtin.command: systemctl start restic-job@dns.service
+      ansible.builtin.shell: rm -f /var/lib/restic/dns.ok && systemctl start restic-job@dns.service
       changed_when: true
 
     - name: Hold a new mount and look the files up in reverse order
@@ -164,7 +192,7 @@
         timeout: 60
 
     - name: Back up the unchanged tree over the reverse-numbered mount
-      ansible.builtin.command: systemctl start restic-job@dns.service
+      ansible.builtin.shell: rm -f /var/lib/restic/dns.ok && systemctl start restic-job@dns.service
       changed_when: true
 
     - name: Release the held mount
