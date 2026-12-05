@@ -6,10 +6,12 @@ when:
 labels:
   platform: linux/amd64
 
+# depends_on: [] runs the three checks in parallel; only the ansible step writes ./collections.
 steps:
   # One install of requirements.txt for every Ansible check, the pins `just lint` uses.
   - name: ansible
     image: python:3.13-slim
+    depends_on: []
     environment:
       # Relative: CI_WORKSPACE is empty at compile time, and Ansible ignores ansible.cfg in a world-writable dir.
       ANSIBLE_CONFIG: ./ansible.cfg
@@ -27,6 +29,7 @@ steps:
 
   - name: markdownlint
     image: node:22-slim
+    depends_on: []
     commands:
       - >-
         npx --yes markdownlint-cli@0.50.0 '**/*.md'
@@ -34,6 +37,7 @@ steps:
 
   - name: shellcheck
     image: koalaman/shellcheck-alpine:v0.11.0
+    depends_on: []
     commands:
       # xargs fails the step on any finding; find -exec \; would not.
       - >-

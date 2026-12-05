@@ -1,0 +1,15 @@
+---
+- name: Prepare honeybench teardown
+  hosts: all
+  become: true
+  tasks:
+    # The teardown's `docker ps` and `git worktree prune` are the only tools it needs: no daemon, so the
+    # stub binary answers the container listing with nothing, as on a host whose bench containers are gone.
+    - name: Stub docker
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/stub_docker.yml"
+
+    # The role installs git itself; the teardown runs `git worktree prune` regardless.
+    - name: Install git
+      ansible.builtin.dnf:
+        name: git
+        state: present

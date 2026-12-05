@@ -1,0 +1,74 @@
+---
+- name: Converge firewall default
+  hosts: all
+  become: true
+  vars:
+    # ufw rejects this, but validate.yml's IPv4 pattern accepts it (it allows 3 digits per octet), so the
+    # role gets past validation and fails on ufw's own refusal.
+    firewall_test_rejected_source: 999.999.999.999
+
+  tasks:
+    # Order is the reason this case exists: prepare opened SSH for every address, and a source ufw refuses must
+    # fail the run while those rules are still in place, so an operator is never locked out.
+    - name: Refuse a source ufw will not accept, while SSH is still open
+      # Arrange-only: after the real run below the open rules are gone, so a rerun could not show this.
+      tags: [molecule-idempotence-notest]
+      block:
+        - name: Run the role with a source ufw rejects
+          ansible.builtin.include_role:
+            name: firewall
+          vars:
+            firewall_ssh_sources:
+              - "{{ firewall_test_rejected_source }}"
+
+        - name: Fail when the role accepted the source
+          ansible.builtin.fail:
+            msg: firewall accepted a source ufw rejects
+
+      rescue:
+        - name: Assert ufw itself refused the source, and record the case
+          ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_failure.yml"
+          vars:
+            molecule_case:
+              id: ssh-source-refused-before-delete
+              expect: "ERROR: Bad source address"
+
+        - name: Read the rule file the refused run left behind
+          ansible.builtin.slurp:
+            src: /etc/ufw/user.rules
+          register: firewall_test_rules_after_refusal
+
+        - name: Assert both open SSH rules survived the refused run
+          vars:
+            firewall_test_rules: "{{ firewall_test_rules_after_refusal.content | b64decode }}"
+          ansible.builtin.assert:
+            that:
+              - "'### tuple ### allow any 22 0.0.0.0/0 any 0.0.0.0/0 in' in firewall_test_rules"
+              - "'### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in' in firewall_test_rules"
+            fail_msg: "the refused run removed SSH anyway: {{ firewall_test_rules }}"
+            quiet: true
+
+    # The production shape: an empty firewall_rules list, the group's ports and two host ports.
+    - name: Apply the firewall
+      ansible.builtin.include_role:
+        name: firewall
+      vars:
+        firewall_ssh_sources:
+          - 192.0.2.0/24
+        firewall_common_ports:
+          - { port: 9100, comment: Node Exporter }
+        firewall_ports: [8080]
+        firewall_rules: []
+
+    # dns, media and gpu-station set firewall_rules; the empty list above must not be the only tested path.
+    - name: Apply an advanced rule
+      ansible.builtin.include_role:
+        name: firewall
+      vars:
+        firewall_ssh_sources:
+          - 192.0.2.0/24
+        firewall_common_ports:
+          - { port: 9100, comment: Node Exporter }
+        firewall_ports: [8080]
+        firewall_rules:
+          - { port: 5000, proto: tcp, src: 192.0.2.0/24, comment: Molecule rule }

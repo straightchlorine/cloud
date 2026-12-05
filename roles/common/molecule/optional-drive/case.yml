@@ -1,0 +1,31 @@
+---
+- name: Stage the lsblk answer for {{ molecule_drive_case.id }}
+  # Fixture input, not host state: every case overwrites the same file, so a second run legitimately rewrites it.
+  # The facts the next task publishes are what idempotence judges.
+  ansible.builtin.copy:
+    content: "{{ molecule_drive_case.lsblk | to_json }}\n"
+    dest: /tmp/molecule-optional-drive-lsblk.json
+    mode: "0644"
+  changed_when: false
+
+- name: Detect the drive for {{ molecule_drive_case.id }}
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: detect_optional_drive
+
+- name: Assert the published facts for {{ molecule_drive_case.id }}
+  vars:
+    want: "{{ molecule_drive_case.expect }}"
+  ansible.builtin.assert:
+    that:
+      - common_optional_drive_present | bool == want.present
+      - common_optional_drive_device == want.device
+      - common_optional_drive_is_whole_disk | bool == want.is_whole_disk
+      - common_optional_drive_fstype == want.fstype
+      - common_optional_drive_has_filesystem | bool == want.has_filesystem
+    fail_msg: >-
+      {{ molecule_drive_case.id }}: got present={{ common_optional_drive_present }}
+      device={{ common_optional_drive_device }} whole_disk={{ common_optional_drive_is_whole_disk }}
+      fstype={{ common_optional_drive_fstype }} has_filesystem={{ common_optional_drive_has_filesystem }},
+      want {{ want }}
+    quiet: true

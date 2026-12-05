@@ -1,0 +1,63 @@
+---
+- name: Converge common optional-drive
+  hosts: all
+  become: true
+  vars_files:
+    - cases.yml
+  vars:
+    # The layout the refusal case drives optional_ssd with: a formatted partition holding the wrong filesystem.
+    molecule_foreign_drive:
+      blockdevices:
+        - {name: sda, type: disk, mountpoint: null,
+           children: [{name: sda1, type: part, mountpoint: null, fstype: ext4}]}
+
+  tasks:
+    - name: Ask shell for the lsblk on PATH
+      ansible.builtin.shell:
+        cmd: command -v lsblk
+      register: molecule_lsblk_path
+      changed_when: false
+
+    - name: Assert the stub answers, not the host's real lsblk
+      ansible.builtin.assert:
+        that: molecule_lsblk_path.stdout == '/usr/local/bin/lsblk'
+        fail_msg: "the real binary is on PATH: {{ molecule_lsblk_path.stdout }}"
+        quiet: true
+
+    - name: Detect a drive for every layout
+      ansible.builtin.include_tasks: case.yml
+      loop: "{{ molecule_drive_cases }}"
+      loop_control:
+        loop_var: molecule_drive_case
+        label: "{{ molecule_drive_case.id }}"
+
+    - name: Refuse a drive whose filesystem is not the wanted one
+      vars:
+        molecule_case:
+          id: foreign-filesystem-refused
+          expect: "/dev/sda1 has 'ext4', not 'xfs'."
+      block:
+        - name: Stage the foreign-filesystem layout
+          ansible.builtin.copy:
+            content: "{{ molecule_foreign_drive | to_json }}\n"
+            dest: /tmp/molecule-optional-drive-lsblk.json
+            mode: "0644"
+          changed_when: false
+
+        - name: Run the SSD task file with a filesystem it does not want
+          # common_ssd_format defaults to false, so the refusal must come before any wipefs or sfdisk call.
+          ansible.builtin.include_role:
+            name: common
+            tasks_from: optional_ssd
+          vars:
+            common_ssd_mount_path: /mnt/molecule-ssd
+            common_ssd_filesystem: xfs
+            common_ssd_journald_enabled: false
+
+        - name: Fail when the SSD task file accepted the drive
+          ansible.builtin.fail:
+            msg: optional_ssd took a drive it should have refused
+
+      rescue:
+        - name: Assert the refusal and record the case
+          ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_failure.yml"

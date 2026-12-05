@@ -1,0 +1,54 @@
+---
+# UFW reads and writes the live rule table through the iptables binaries. Netfilter only accepts those calls
+# from the network namespace's owner, which a rootless podman container is not, so the boundary is stubbed and
+# ufw itself stays real: rule parsing, user.rules, deletes, "Skipping" and status all come from /usr/sbin/ufw.
+# What this does NOT prove is the kernel side - `ufw status numbered` on a host is the only check of that.
+- name: Find the directory ufw resolves its iptables binaries in
+  ansible.builtin.command: >-
+    python3 -c "import sys; sys.path.insert(0, '/usr/lib/python3/dist-packages');
+    import ufw.common; print(ufw.common.iptables_dir)"
+  register: molecule_iptables_dir
+  changed_when: false
+
+- name: Stub the iptables binaries
+  ansible.builtin.copy:
+    dest: "{{ molecule_iptables_dir.stdout }}/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0755"
+  loop:
+    - name: iptables
+      content: |
+        #!/bin/sh
+        case "$*" in
+          -V|*--version*) echo "iptables v1.8.11 (legacy)" ;;
+        esac
+        exit 0
+    - name: ip6tables
+      content: |
+        #!/bin/sh
+        case "$*" in
+          -V|*--version*) echo "ip6tables v1.8.11 (legacy)" ;;
+        esac
+        exit 0
+    - name: iptables-save
+      content: |
+        #!/bin/sh
+        echo "*filter"
+        echo COMMIT
+        exit 0
+    - name: ip6tables-save
+      content: |
+        #!/bin/sh
+        echo "*filter"
+        echo COMMIT
+        exit 0
+    - name: iptables-restore
+      content: |
+        #!/bin/sh
+        cat >/dev/null 2>&1
+        exit 0
+    - name: ip6tables-restore
+      content: |
+        #!/bin/sh
+        cat >/dev/null 2>&1
+        exit 0

@@ -1,0 +1,30 @@
+---
+- name: Verify honeybench teardown
+  hosts: all
+  become: true
+  vars:
+    honeybench_user: root
+  tasks:
+    - name: Load the role defaults, which hold the paths the teardown removes
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../../defaults/main.yml"
+
+    - name: Assert the refusal check recorded its marker
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_markers.yml"
+      vars:
+        molecule_case_ids: [unconfirmed-teardown]
+
+    - name: Assert the bench data, the worktrees and the dump are gone
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_paths.yml"
+      vars:
+        molecule_paths:
+          - { path: "{{ honeybench_cache_dir }}/{{ honeybench_container_prefix }}-pgdata", state: absent }
+          - { path: "{{ honeybench_cache_dir }}/{{ honeybench_container_prefix }}-pgwal", state: absent }
+          - { path: "{{ honeybench_worktree_dir }}", state: absent }
+          - { path: "{{ honeybench_dump_dest }}", state: absent }
+
+    - name: Assert the checkout survives, because bench/results holds the campaign's only record
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_paths.yml"
+      vars:
+        molecule_paths:
+          - { path: "{{ honeybench_checkout_dir }}/.git", state: directory }

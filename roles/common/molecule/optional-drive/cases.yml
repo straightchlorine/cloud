@@ -1,0 +1,39 @@
+---
+# One layout per case. expect mirrors the facts the task file publishes; a case that would need formatting
+# sets has_filesystem false, which is the condition optional_ssd refuses on.
+molecule_drive_cases:
+  - id: no-block-devices
+    lsblk:
+      blockdevices: []
+    expect: {present: false, device: "", is_whole_disk: false, fstype: "", has_filesystem: false}
+  - id: only-mounted-disk
+    lsblk:
+      blockdevices:
+        - {name: sda, type: disk, mountpoint: null,
+           children: [{name: sda1, type: part, mountpoint: /, fstype: ext4}]}
+    expect: {present: false, device: "", is_whole_disk: false, fstype: "", has_filesystem: false}
+  - id: sd-card-excluded
+    # mmcblk is the boot medium on a Pi, so it is never a candidate.
+    lsblk:
+      blockdevices:
+        - {name: mmcblk0, type: disk, mountpoint: null,
+           children: [{name: mmcblk0p2, type: part, mountpoint: /, fstype: ext4}]}
+    expect: {present: false, device: "", is_whole_disk: false, fstype: "", has_filesystem: false}
+  - id: single-formatted-partition
+    lsblk:
+      blockdevices:
+        - {name: sda, type: disk, mountpoint: null,
+           children: [{name: sda1, type: part, mountpoint: null, fstype: ext4}]}
+    expect: {present: true, device: "/dev/sda1", is_whole_disk: false, fstype: ext4, has_filesystem: true}
+  - id: bare-unformatted-disk
+    lsblk:
+      blockdevices:
+        - {name: sdb, type: disk, mountpoint: null, fstype: null}
+    expect: {present: true, device: "/dev/sdb", is_whole_disk: true, fstype: "", has_filesystem: false}
+  - id: stale-partition-table
+    # No fstype on the single partition, so the whole disk is the candidate and its table is replaced.
+    lsblk:
+      blockdevices:
+        - {name: sdc, type: disk, mountpoint: null,
+           children: [{name: sdc1, type: part, mountpoint: null, fstype: null}]}
+    expect: {present: true, device: "/dev/sdc", is_whole_disk: true, fstype: "", has_filesystem: false}

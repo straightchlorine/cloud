@@ -42,8 +42,10 @@ graph LR
 ```
 
 Every host is in `inventory/production/hosts.yml`. `playbooks/site.yml` brings up
-the whole fleet; each stack also has its own play, and a teardown play where it
-can be removed cleanly.
+the whole fleet, one play per stack; a single host or stack is reached with
+`--limit` and its tag (see Quick start). `media`, `honeypot` and `honeybench` also
+have standalone playbooks, and the stacks that own removable state have a teardown
+play.
 
 The Pi hosts sit on the services VLAN behind OPNsense. Their stacks publish plain
 HTTP on the LAN; TLS terminates at a central reverse proxy that is not managed here.
@@ -110,7 +112,7 @@ tailnet. Teardowns are plays as well:
 | `media` | Navidrome + yt-dlp + beets pipeline |
 | `automation` | Vaultwarden + Firefly III + MariaDB + Watchtower |
 | `monitoring` | Prometheus + Grafana + Loki + Alertmanager (experimental, never deployed) |
-| `prometheus-exporters` | Node, Docker, Pi-hole and NVIDIA exporters |
+| `prometheus-exporters` | Pinned Node Exporter, Pi hardware textfile metrics and the Pi-hole exporter; Docker metrics come from cAdvisor in `common` |
 | `gpu-qp` | GPU host for quantum-pipeline: driver, container toolkit, benchmark tooling |
 | `honeypot` | The honeywatch VPS: sshd, firewalld, SELinux, updates, image pruning |
 | `alloy` | Grafana Alloy: the journal and host metrics to the fleet cluster over the tailnet |
@@ -172,8 +174,8 @@ tests converge the real role rather than fixtures.
 
 ## Documentation
 
-There is no docs site. Each role's `README.md` covers its variables, deploy steps
-and recovery runbook, and `CLAUDE.md` holds the standards every role follows.
+There is no docs site. Each role's `README.md` covers its variables and deploy steps, plus the recovery runbook where
+the role owns state, and `CLAUDE.md` holds the standards every role follows.
 `docs/` holds the role recipe and the testing, backup and monitoring write-ups; `docs/wip/` is
 gitignored drafts.
 

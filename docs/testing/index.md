@@ -38,11 +38,12 @@ CI matrix in `.woodpecker/test.yaml`; it does not judge assertion quality.
 | restic | default, cron, fail-fast-validation, teardown | yes | complete |
 | supervisor | default, fail-fast-validation, pull | yes | complete; no `teardown` (no teardown playbook yet) |
 | honeypot | default, fail-fast-validation | yes | complete |
-| honeybench | default, fail-fast-validation | yes | no `teardown` scenario |
+| honeybench | default, fail-fast-validation, teardown | yes | complete |
 | prometheus-exporters | default, fail-fast-validation, pihole-exporter | yes | complete |
-| common | default, network-facts, board-tuning, docker-installation, ntfy-notify, fail-fast-validation | yes | complete; the `teardown_*` helpers run through the stack roles' teardown scenarios |
-| firewall | fail-fast-validation | yes | no `default` |
-| os, hardware | default | yes | complete (no `validate.yml`) |
+| common | default, network-facts, board-tuning, docker-installation, ntfy-notify, optional-drive, fail-fast-validation | yes | complete; the other `teardown_*` helpers run through the stack roles' teardown scenarios |
+| firewall | default, fail-fast-validation | yes | complete; the `default` scenario stubs the iptables binaries, so the kernel side is host-only |
+| os | default | yes | complete (no `validate.yml`) |
+| hardware | default, fail-fast-validation | yes | complete; the two refusals sit in `tasks/main.yml`, so the scenario runs the role rather than a `validate.yml` |
 | alloy | none | no | untested |
 | monitoring | none | no | untested |
 | backup | none | no | retired; only `tasks/teardown.yml` is left |
@@ -64,15 +65,19 @@ CI matrix in `.woodpecker/test.yaml`; it does not judge assertion quality.
 | prometheus-exporters `fail-fast-validation` | 9 cases, each asserting the failure names its own missing variable |
 | prometheus-exporters `pihole-exporter` | The exporter unit's lifecycle on a stub binary (the download needs a real Pi-hole) |
 | common `default` / `network-facts` / `board-tuning` / `fail-fast-validation` | Real `network_facts`, `wifi_powersave` and `unified_validation` task files; idempotent second run |
+| common `optional-drive` | Real `detect_optional_drive.yml` against a stub `lsblk` (no device, mounted disk, `mmcblk`, one formatted partition, a bare disk, a stale table), then `optional_ssd.yml` refusing a foreign filesystem by exact message; stub `sfdisk`/`wipefs`/`partprobe`/`mkfs` record nothing, so the destructive path is proven to be unreachable without `common_ssd_format` |
 | common `docker-installation` | Real `docker.yml` twice (root, then a non-root user): dockerd starts with `userns-remap` in a privileged rootless container (test-only: a `dockremap` range inside the container's id map, no iptables or bridge); `daemon.json` keeps the remap key, compose works |
 | common `ntfy-notify` | Real `ntfy_install` against a stub HTTP server: only a 2xx is delivery under `NTFY_STRICT`, the bearer token and body arrive verbatim, a missing key is a no-op or exit 1 under strict |
 | os `default` / hardware `default` | Real discovery roles, run end to end and checked for idempotence |
+| hardware `fail-fast-validation` | Both refusals in `tasks/main.yml` (undefined `device_type`, then an unlisted one), each asserting its own message |
+| firewall `default` | Real role with SSH limited to a source: the source rule lands before the open rules are deleted, and a source ufw rejects fails the run while `22` and `22/tcp` are still open; group ports, host ports and one advanced rule read back from `user.rules`. The iptables binaries are stubbed (no netfilter in a rootless container); ufw's own rule files and deletes are real |
 | firewall `fail-fast-validation` | The real firewall validation, each refusal asserting its own message |
 | gpu-qp `default` / `fail-fast-validation` / `teardown` | Real role, real `validate.yml` per case, deploy-then-teardown (`roles/gpu-qp/molecule/`) |
 | honeypot `default` | Real `docker.yml` (common `docker_rpm`, merge mode), `notify.yml`, `backup.yml`, `mmdb_refresh.yml` and `timer_job.yml` on the Rocky 9 image |
 | honeypot `fail-fast-validation` | Real `validate.yml` on the Rocky 9 image |
 | honeybench `default` | Real `docker.yml` (common `docker_rpm`, overwrite mode) on the Rocky 9 image |
 | honeybench `fail-fast-validation` | Real `validate.yml` on the Rocky 9 image |
+| honeybench `teardown` | Fixtures for the bench data directories, a worktree and the prod dump; the unconfirmed teardown refused by message; then the real teardown, which verifies nothing it owns survives and the checkout (bench/results) stays |
 | restic `default`: engine | Real role through both entry points (`main.yml` and `tasks_from: job`) with the real units under the real sandbox; verified: capability read of a root-only file, excludes applied, forget down to 1 snapshot, writes denied with `CapEff` = `0x4`, the refusal to initialise a missing repository, the Storage Box ssh config and pinned host key. Needs rootful podman |
 | restic `default`: failure paths | Exit 3 mapped to success plus a warning ntfy, a missing source and a stale `fresh` path each failing with a FAILED ntfy, a SIGINT stop leaving no lock and its marker cleared on delivery, a failing prune ending the run with a FAILED ntfy, the unlock retry and exit-code paths |
 | restic `default`: freshness and prune | The freshness alert for an aged stamp and for an undelivered interruption (exit 2, no restart), the weekly prune and check, once-a-day alert stamps, the hostile-marker cases of the freshness run |
@@ -94,12 +99,15 @@ The staging-Pi cycle (for example `automation-teardown.yml` ->
 
 Each rule exists because the opposite shipped a bug that CI did not see.
 
-1. **A task file no converge includes has never run.** Every task file a role
-   ships is driven by some scenario's real `include_role`, so an undefined
-   variable or a dead gate fails in CI, not on a live host. A converge that
-   copies four `template` tasks instead of running the role let a
-   handler-casing regression (`61d81a8`, January 2026) reach every role
-   with green CI.
+1. **A task file no converge includes has never run.** Every task file a
+   converge includes runs for real, so an undefined variable or a dead gate
+   fails in CI rather than on a live host - a converge that copied four
+   `template` tasks instead of running the role let a handler-casing
+   regression (`61d81a8`, January 2026) reach every role with green CI.
+   Coverage is not yet total: the destructive `optional_ssd` path runs in
+   `common`'s `optional-drive` scenario, but most of `common`'s 51 task files
+   are reached only through the stack roles that include them, and some not at
+   all. Add the scenario when you touch one.
 2. **A teardown or fail-fast scenario must be able to fail.** A teardown
    include gated on `teardown_confirmed` that converge never sets is
    vacuous; a fail-fast scenario without assertions, or a rescue that accepts
@@ -135,6 +143,10 @@ production however green Molecule is:
   Error`) and DHCP lease changes that strand a container port binding on a
   stale IP. A post-deploy check that the bound address equals `primary_ip` is
   planned, not implemented.
+- UFW's kernel side. A rootless podman container cannot write netfilter, so
+  `firewall`'s `default` scenario stubs the iptables binaries: rule order,
+  deletes and the persisted rule files are real, the live rule table is not.
+  `ufw status numbered` on a host stays the only check of that.
 
 ## CI (Woodpecker on Codeberg)
 

@@ -246,7 +246,7 @@ must earn its place by explaining a constraint the `name:` cannot carry:
 - Molecule sandbox-constraint comments are load-bearing but rot fast -- keep them
   matching current truth.
 
-Run `.claude/commands/comment.md` (`/comment roles/<role>/`) to audit a scope.
+Run `/comment roles/<role>/` to audit a scope.
 
 Docs live flat in `docs/{topic}.md`. The one nested section is `docs/testing/`
 (`index.md` + per-topic pages) -- testing outgrew a single file. Role internals

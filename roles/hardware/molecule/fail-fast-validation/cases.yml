@@ -1,0 +1,11 @@
+---
+# The role has no validate.yml: both refusals are the first two tasks of tasks/main.yml, so each case runs
+# the real role and stops there. The expected text is the start of the role's own message.
+molecule_case_defaults: {}
+
+molecule_cases:
+  - id: device-type-undefined
+    expect: "device_type must be set in host_vars (one of: arch_linux, cloud_vm, debian,"
+  - id: device-type-unlisted
+    device_type: toaster
+    expect: "device_type 'toaster' has no hardware platform."

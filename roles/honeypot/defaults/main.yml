@@ -47,6 +47,9 @@ honeypot_base_packages:
 
 honeypot_tailscale_repo_baseurl: "https://pkgs.tailscale.com/stable/centos/10/$basearch"
 honeypot_tailscale_repo_gpgkey: "https://pkgs.tailscale.com/stable/centos/10/repo.gpg"
+# Pinned and excluded from dnf-automatic: a client newer than Headscale supports can break
+# WireGuard to every peer (1.106 vs headscale <0.29.8, 2026-12-03). Bump after Headscale.
+honeypot_tailscale_version: "1.106.3"
 
 # --- sshd ---------------------------------------------------------------------
 # Cowrie owns the public cowrie port, so the admin sshd listens on this one.
@@ -93,6 +96,7 @@ honeypot_dnf_full_update: false
 # Both update paths skip them, so they move only when the pin is bumped.
 honeypot_dnf_pinned_packages:
   - alloy
+  - tailscale
 
 # --- Kernel hardening ---------------------------------------------------------
 # user.max_user_namespaces = 0 blocks rootless containers and userns-remap.

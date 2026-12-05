@@ -1,0 +1,22 @@
+---
+- name: "Case {{ molecule_case.id }}"
+  block:
+    # Two includes, because a vars: entry set to omit is still defined: it would never reach the "not set" branch.
+    - name: Run hardware without a device_type
+      ansible.builtin.include_role:
+        name: hardware
+      when: molecule_case.device_type is not defined
+
+    - name: Run hardware with the case's device_type
+      ansible.builtin.include_role:
+        name: hardware
+      vars:
+        device_type: "{{ molecule_case.device_type }}"
+      when: molecule_case.device_type is defined
+
+    - name: Fail when the role accepted the device_type
+      ansible.builtin.fail:
+        msg: "case {{ molecule_case.id }} was accepted"
+  rescue:
+    - name: Assert the refusal and record the case
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_failure.yml"

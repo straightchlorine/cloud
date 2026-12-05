@@ -46,7 +46,7 @@ Prometheus :9090                 Loki :3100              Alertmanager :9093
 
 Grafana :3000                    Uptime Kuma :3001
 ├── Unified dashboards           └── Service uptime checks
-├── Metric visualization             (deployed, not covered below yet)
+├── Metric visualization             (no unit or binary installed yet)
 ├── Log exploration
 └── Alert management
 ```
@@ -77,7 +77,7 @@ Automatic scrape targets from inventory:
 
 Provisioned dashboards (from `roles/monitoring/templates/`):
 
-- Infrastructure Overview (node metrics) — the only dashboard currently
+- Infrastructure Overview (node metrics) - the only dashboard currently
   provisioned; others are added manually in Grafana (an exported Navidrome
   observability dashboard is kept in `roles/monitoring/files/dashboards/`)
 
@@ -192,40 +192,12 @@ Add custom alerts by appending to this file and reloading Prometheus.
 
 ## Log aggregation (not wired)
 
-No Promtail agent is deployed on any host. The configuration below is a template
-for when a shipper is added.
+No shipper is deployed on any host, so this Loki holds only what is pushed to it by hand. `roles/alloy` ships to the
+fleet cluster's Loki, not to this one - the gap listed under Known gaps above.
 
-### Promtail configuration
+### Log queries (LogQL)
 
-```yaml
-server:
-  http_listen_port: 9080
-
-positions:
-  filename: /tmp/positions.yaml
-
-clients:
-  - url: http://192.168.20.5:3100/loki/api/v1/push
-
-scrape_configs:
-  - job_name: system
-    static_configs:
-      - targets: [localhost]
-        labels:
-          job: varlogs
-          __path__: /var/log/*log
-
-  - job_name: docker
-    static_configs:
-      - targets: [localhost]
-        labels:
-          job: docker
-          __path__: /var/lib/docker/containers/*/*log
-```
-
-### Log Queries (LogQL)
-
-Query examples in Loki:
+Examples that work once logs are being pushed:
 
 ```bash
 # All logs from specific host

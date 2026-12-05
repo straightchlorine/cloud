@@ -137,6 +137,7 @@ scenario).
 | File | Input | Does |
 | --- | --- | --- |
 | `stub_docker.yml` | - | Stub `docker` binary and `docker.service`; each start is counted in `/var/tmp/docker-stub-starts` |
+| `stub_iptables.yml` | - | Stub the `iptables`/`ip6tables` binaries ufw resolves, so ufw itself stays real in a container without netfilter |
 | `assert_failure.yml` | `molecule_case: {id, expect}` | In a rescue: passes only when a failure message starts with `expect`, then writes `/tmp/molecule-case-<id>.passed` |
 | `assert_markers.yml` | `molecule_case_ids` | In verify: fails on a missing or extra case marker |
 | `assert_paths.yml` | `molecule_paths: [{path, state, mode?, owner?, group?}]` | One stat loop and one labelled assert |

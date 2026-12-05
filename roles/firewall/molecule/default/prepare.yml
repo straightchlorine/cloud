@@ -1,0 +1,34 @@
+---
+- name: Prepare firewall default
+  hosts: all
+  become: true
+  tasks:
+    # The arrange step opens SSH before converge, exactly as a host that has been running without source
+    # restrictions looks; the role installs ufw itself, but only after that.
+    - name: Warm the apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install ufw for the arrange step
+      ansible.builtin.apt:
+        name: ufw
+        state: present
+
+    # No netfilter in an unprivileged container: the role's kernel side is covered on a host instead.
+    - name: Stub the iptables boundary
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/stub_iptables.yml"
+
+    # Both forms the role deletes: ufw keeps "22" (any protocol) and "22/tcp" as separate rules.
+    - name: Open SSH for every address
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        comment: SSH access
+
+    - name: Open SSH for every address over TCP
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+        comment: SSH access

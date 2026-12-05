@@ -1,0 +1,70 @@
+---
+- name: Verify firewall default
+  hosts: all
+  become: true
+  tasks:
+    - name: Assert the refused source recorded its marker
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_markers.yml"
+      vars:
+        molecule_case_ids: [ssh-source-refused-before-delete]
+
+    - name: Read the live status ufw reports
+      ansible.builtin.command: ufw status verbose
+      register: firewall_verify_status
+      changed_when: false
+
+    - name: Assert the policy, the logging and the enabled state came from the role
+      vars:
+        firewall_verify_text: "{{ firewall_verify_status.stdout }}"
+      ansible.builtin.assert:
+        that:
+          - "'Status: active' in firewall_verify_text"
+          - "'Logging: on (low)' in firewall_verify_text"
+          - "'Default: deny (incoming), allow (outgoing), deny (routed)' in firewall_verify_text"
+        fail_msg: "{{ firewall_verify_text }}"
+        quiet: true
+
+    - name: Read the IPv4 and IPv6 rule files
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      register: firewall_verify_rules
+      loop:
+        - /etc/ufw/user.rules
+        - /etc/ufw/user6.rules
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Publish the rule files and the SSH rules found in them
+      # ufw persists one "### tuple ### <spec>" line per rule; matching on the spec keeps the assertions
+      # readable without the marker text.
+      vars:
+        v4: "{{ firewall_verify_rules.results[0].content | b64decode }}"
+        v6: "{{ firewall_verify_rules.results[1].content | b64decode }}"
+      ansible.builtin.set_fact:
+        firewall_verify_rules_v4: "{{ v4 }}"
+        firewall_verify_ssh_v4: >-
+          {{ v4.splitlines() | select('search', 'allow (any|tcp) 22 ') | list }}
+        firewall_verify_ssh_v6: >-
+          {{ v6.splitlines() | select('search', 'allow (any|tcp) 22 ') | list }}
+
+    - name: Assert SSH is reachable only from the listed source, in both lists
+      ansible.builtin.assert:
+        that:
+          # One port-22 rule per address family survives, and it is the source-scoped one.
+          - firewall_verify_ssh_v4 | length == 1
+          - firewall_verify_ssh_v4[0] is search('allow tcp 22 \S+ any 192\.0\.2\.0/24 in')
+          - firewall_verify_ssh_v6 | length == 0
+          # Neither of the open forms the role deletes is back.
+          - firewall_verify_rules_v4 is not search('22 0\.0\.0\.0/0 any 0\.0\.0\.0/0 in')
+        fail_msg: "ipv4: {{ firewall_verify_ssh_v4 }} ipv6: {{ firewall_verify_ssh_v6 }}"
+        quiet: true
+
+    - name: Assert the port lists and the advanced rule landed
+      ansible.builtin.assert:
+        that:
+          - firewall_verify_rules_v4 is search('allow tcp 9100 \S+ any 0\.0\.0\.0/0 in')
+          # firewall_ports carries no protocol, so the role opens both and ufw stores "any".
+          - firewall_verify_rules_v4 is search('allow any 8080 \S+ any 0\.0\.0\.0/0 in')
+          - firewall_verify_rules_v4 is search('allow tcp 5000 \S+ any 192\.0\.2\.0/24 in')
+        fail_msg: "missing a port tuple in {{ firewall_verify_rules_v4 }}"
+        quiet: true

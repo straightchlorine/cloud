@@ -34,6 +34,7 @@ alloy_journal_units:
   - docker.service
   - auditd.service
   - dnf-automatic.service
+  - tailscaled.service
   - honeywatch-backup.service
   - honeywatch-mmdb-refresh.service
 

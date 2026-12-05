@@ -136,6 +136,7 @@
     name: supervisor
     tasks_from: post_deploy_watch
   vars:
+    # Overrides the production default with a stub sftp and a canned findings file, so the check runs in a container.
     supervisor_watch_check_env:
       SUPERVISOR_NOTIFY: /bin/true
       SUPERVISOR_SFTP: "{{ molecule_stubs }}/sftp"

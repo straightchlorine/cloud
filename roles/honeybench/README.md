@@ -40,6 +40,8 @@ tool versions and prints the host fingerprint (kernel, CPU, THP, Docker drivers)
 
 ## Tests
 
-CI runs `fail-fast-validation` (real `validate.yml` per case) and `default` (Docker configuration via
-`roles/common`'s `docker_rpm.yml` against a stub `docker.service`) on Rocky 9. Package install, repo checkout and
-tool downloads are not covered. The teardown has no scenario yet (planned).
+CI runs `fail-fast-validation` (real `validate.yml` per case), `default` (Docker configuration via
+`roles/common`'s `docker_rpm.yml` against a stub `docker.service`) and `teardown` (fixtures for the bench data,
+a worktree and the prod dump, the unconfirmed refusal, then the real teardown) on Rocky 9. Package install, repo
+checkout and tool downloads are not covered, and the stub `docker` binary lists no containers, so the container
+removal itself is exercised only on a host.

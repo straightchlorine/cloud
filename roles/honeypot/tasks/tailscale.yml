@@ -12,8 +12,9 @@
 
 - name: Install Tailscale
   ansible.builtin.dnf:
-    name: tailscale
+    name: "tailscale-{{ honeypot_tailscale_version }}"
     state: present
+    allow_downgrade: true
   become: true
 
 # `tailscale up` stays manual because it needs a Headscale auth key.

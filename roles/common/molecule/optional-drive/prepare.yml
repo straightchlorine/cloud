@@ -1,0 +1,37 @@
+---
+# The task file reads `lsblk -J -o NAME,TYPE,MOUNTPOINT,FSTYPE` and never touches the drive itself. A stub
+# earlier on PATH answers that one call from a JSON file the converge step stages, so no real block device is
+# involved. sfdisk, wipefs, partprobe and mkfs are stubbed too: each records its call, and verify asserts the
+# record stays empty - the refusal must stop the run before any of them.
+- name: Prepare common optional-drive
+  hosts: all
+  become: true
+  tasks:
+    - name: Stub lsblk
+      ansible.builtin.copy:
+        dest: /usr/local/bin/lsblk
+        content: |
+          #!/bin/sh
+          cat /tmp/molecule-optional-drive-lsblk.json
+        mode: "0755"
+
+    - name: Stub the partitioning and formatting tools
+      ansible.builtin.copy:
+        dest: "/usr/local/bin/{{ item }}"
+        content: |
+          #!/bin/sh
+          echo "$0 $*" >> /tmp/molecule-optional-drive-format-called
+          exit 0
+        mode: "0755"
+      loop:
+        - sfdisk
+        - wipefs
+        - partprobe
+        - mkfs.ext4
+        - mkfs.xfs
+
+    - name: Stage the empty answer, so the stub is never read before a case writes one
+      ansible.builtin.copy:
+        dest: /tmp/molecule-optional-drive-lsblk.json
+        content: '{"blockdevices": []}'
+        mode: "0644"

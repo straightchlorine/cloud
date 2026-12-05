@@ -68,11 +68,12 @@ prometheus_exporters_pihole_exporter_checksum_url: >-
 # prometheus_exporters_pihole_exporter_target_host has no default and must be set in host_vars.
 prometheus_exporters_pihole_exporter_target_port: 80
 
-# The service discovery labels prometheus_environment, prometheus_role and device_type have no defaults.
-# Every host must set them in host_vars.
+# The service-discovery labels have no defaults: prometheus_environment is set in group_vars/prometheus.yml,
+# prometheus_role and device_type per host.
 
 prometheus_exporters_ufw_enabled: true
-# prometheus_server_ip has no default, so that no address is opened by accident, and must be set in host_vars.
+# prometheus_exporters_firewall_source has no default, so no address is opened by accident; group_vars sets it
+# to the Prometheus host.
 
 prometheus_exporters_health_check_enabled: true
 # The Pi-hole exporter /metrics answers only after a full scrape of several API calls.

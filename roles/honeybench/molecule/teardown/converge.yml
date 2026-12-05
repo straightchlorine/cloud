@@ -1,0 +1,70 @@
+---
+- name: Converge honeybench teardown
+  hosts: all
+  become: true
+  vars:
+    # As in the default scenario: the connection user is root, so honeybench_home is /home/root.
+    honeybench_user: root
+
+  tasks:
+    # The fixtures and the teardown must agree on the paths, and only the role's defaults know them.
+    - name: Load the role defaults
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../../defaults/main.yml"
+
+    # The teardown removes all of this, so idempotence skips the fixtures; the teardown itself must converge.
+    - name: Create what a bench campaign leaves behind
+      tags: [molecule-idempotence-notest]
+      block:
+        # A real repository, because the teardown prunes worktree registrations inside it.
+        - name: Create the checkout
+          ansible.builtin.command:
+            cmd: git init {{ honeybench_checkout_dir }}
+            creates: "{{ honeybench_checkout_dir }}/.git"
+
+        # bench.sh's Postgres data directories, as the containers write them.
+        - name: Create the bench data directories
+          ansible.builtin.file:
+            path: "{{ honeybench_cache_dir }}/{{ honeybench_container_prefix }}-{{ item }}"
+            state: directory
+            mode: "0755"
+          loop: [pgdata, pgwal]
+
+        - name: Create a worktree directory
+          ansible.builtin.file:
+            path: "{{ honeybench_worktree_dir }}/{{ honeybench_container_prefix }}-run1"
+            state: directory
+            mode: "0755"
+
+        - name: Place the prod data dump
+          ansible.builtin.copy:
+            content: "molecule dump fixture\n"
+            dest: "{{ honeybench_dump_dest }}"
+            mode: "0600"
+
+    - name: Refuse a teardown that was not confirmed
+      block:
+        - name: Run the teardown without teardown_confirmed
+          ansible.builtin.include_role:
+            name: honeybench
+            tasks_from: teardown
+
+        - name: Fail when the unconfirmed teardown ran
+          ansible.builtin.fail:
+            msg: honeybench teardown ran without teardown_confirmed
+
+      rescue:
+        - name: Assert the refusal and record the case
+          ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_failure.yml"
+          vars:
+            molecule_case:
+              id: unconfirmed-teardown
+              expect: honeybench teardown requires the shared teardown_confirmed fact
+
+    - name: Run the confirmed teardown
+      # The file's own trailing asserts (no containers, no worktree, no dump) run inside this include.
+      ansible.builtin.include_role:
+        name: honeybench
+        tasks_from: teardown
+      vars:
+        teardown_confirmed: true

@@ -86,7 +86,7 @@ syntax:
     @ANSIBLE_ROLES_PATH=$PWD/roles ansible-playbook --syntax-check playbooks/*.yml >/dev/null
     @echo "{{ _ok }} playbook syntax"
 
-# Run all linters (ansible-lint + yamllint)
+# Run the fast linters (ansible-lint + yamllint); pre-commit and CI add markdownlint and shellcheck
 [group: 'lint']
 lint:
     #!/usr/bin/env bash
@@ -97,7 +97,7 @@ lint:
     echo "{{ _run }} yamllint"
     yamllint -s -c .yamllint .
     echo "{{ _ok }} yamllint"
-    echo "{{ _ok }} All linters passed"
+    echo "{{ _ok }} ansible-lint + yamllint passed (markdownlint and shellcheck run in pre-commit and CI)"
 
 # Deploy full infrastructure
 [group: 'deploy']
