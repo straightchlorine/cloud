@@ -22,7 +22,12 @@ Automated, FreshRSS, Watchtower, cAdvisor. TLS terminates at the central reverse
 
 - **MariaDB** is pinned (`mariadb:11.8.9`) and unlabelled, so DB upgrades are never automatic. Root has a throwaway
   random password (the entrypoint demands one); nothing uses root. Maintenance: `docker exec -it mariadb mariadb`
-  (unix_socket auth). Backups dump via the `firefly` user.
+  (unix_socket auth). Backups dump via the `firefly` user. The data dir is owned by the host-side mapping of the
+  image's `mysql` (dockremap base + 999) and never chowned recursively: re-owning live files leaves mariadbd unable
+  to create any new file (errno 13), so `ALTER TABLE` and therefore Firefly migrations fail until restart.
+- **Firefly logs** go to `automation_data_path/firefly/logs` (SSD) so they survive Watchtower recreating the
+  container. Firefly's daily channel prunes them to 7 days itself; logrotate would rotate each dated file into its
+  own series that nothing prunes.
 - **firefly-cron** (`alpine:3.20`, pinned) does `wget` the cron endpoint, `sleep 60`, exit 0, and Docker restarts it.
   `State=running` holds only ~60 s of each ~62 s cycle, so health is judged by the last exit code (0 = clean).
 - **FreshRSS** is pinned (`freshrss/freshrss:1.31.0`) and unlabelled: an image update migrates the user databases,
@@ -108,7 +113,7 @@ Teardown removes the unit, compose project, management script, backup script/cro
   exist, `automation_trusted_proxies` is not `**`, Firefly key formats, FreshRSS password characters.
 - `post_deploy_validate.yml`: vaultwarden, firefly, mariadb, freshrss, watchtower running; firefly-cron last exit
   code 0; Vaultwarden `/alive`, Firefly, Calibre and FreshRSS answer, each can write its data mount; `mariadb-admin
-  ping`.
+  ping`; every file under the MariaDB datadir is owned by `mysql`.
 
 ## Constraints
 

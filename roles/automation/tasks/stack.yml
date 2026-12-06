@@ -18,21 +18,31 @@
   loop:
     - firefly
 
-- name: Create data directories owned by Docker's userns-remap range
+- name: Create the Vaultwarden data directory owned by Docker's userns-remap range
   # Under userns-remap, container root maps to common_dockremap_uid and can only chown ids inside its own namespace.
-  # Vaultwarden runs as that root, and mariadb chowns its data directory to the image's mysql user at startup.
-  # So these directories must be owned by the remap range, including after a teardown that keeps the data.
+  # Vaultwarden runs as that root, so the directory must be owned by the remap base, including after a teardown that
+  # keeps the data.
   ansible.builtin.file:
-    path: "{{ automation_data_path }}/{{ item }}"
+    path: "{{ automation_data_path }}/vaultwarden"
     state: directory
     owner: "{{ common_dockremap_uid }}"
     group: "{{ common_dockremap_gid }}"
     mode: "0755"
     recurse: true
   become: true
-  loop:
-    - vaultwarden
-    - mariadb
+
+- name: Create the MariaDB data directory owned by the image's mysql user
+  # mariadbd runs as mysql (uid 999 in the mariadb image), so the host owner is the remap base plus 999.
+  # The task does not recurse because mariadb owns the contents. A recursive chown to the remap base while the
+  # container runs leaves the open files writable, but every new file fails with errno 13 until the next restart.
+  # That breaks ALTER TABLE, so Firefly migrations fail silently.
+  ansible.builtin.file:
+    path: "{{ automation_data_path }}/mariadb"
+    state: directory
+    owner: "{{ (common_dockremap_uid | int) + 999 }}"
+    group: "{{ (common_dockremap_gid | int) + 999 }}"
+    mode: "0755"
+  become: true
 
 - name: Create the Calibre data directories owned by the remap-mapped PUID/PGID
   # The owner differs from the other directories because CWA chowns these paths to abc (PUID/PGID) at every container
@@ -54,19 +64,24 @@
     - calibre/ingest
     - calibre/library
 
-- name: Create the Firefly upload directory owned by the image's www-data
+- name: Create the Firefly upload and log directories owned by the image's www-data
   # The fireflyiii/core image runs php-fpm as uid 33 and never chowns its storage.
-  # The host directory must therefore be owned by the remap base plus 33, the host uid that maps to www-data in the
+  # The host directories must therefore be owned by the remap base plus 33, the host uid that maps to www-data in the
   # container.
   # The offset 33 is www-data on the image's Debian base, and an Alpine variant would need a different offset.
+  # The logs live on the data SSD so that migration errors survive Watchtower recreating the container.
+  # Firefly's daily log channel keeps 7 days of logs, so logrotate is not needed.
   ansible.builtin.file:
-    path: "{{ automation_data_path }}/firefly/upload"
+    path: "{{ automation_data_path }}/firefly/{{ item }}"
     state: directory
     owner: "{{ (common_dockremap_uid | int) + 33 }}"
     group: "{{ (common_dockremap_gid | int) + 33 }}"
     mode: "0755"
     recurse: true
   become: true
+  loop:
+    - upload
+    - logs
 
 - name: Create the FreshRSS data directory owned by container root and group www-data
   # The entrypoint runs as root, chgrps the tree to www-data and adds g+w; Apache then writes as www-data.

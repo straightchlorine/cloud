@@ -143,6 +143,7 @@ automation_compose_services:
       - "DB_PASSWORD=${FIREFLY_DB_PASSWORD}"
     service_volumes:
       - "{{ automation_data_path }}/firefly/upload:/var/www/html/storage/upload"
+      - "{{ automation_data_path }}/firefly/logs:/var/www/html/storage/logs"
     service_networks:
       - stack
     service_depends_on:

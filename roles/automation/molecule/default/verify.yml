@@ -229,13 +229,14 @@
         path: "{{ automation_data_path }}/{{ item.dir }}"
       loop:
         # The remap base is 10000 and PUID/PGID is 0 because ansible_user is root, so most directories land on the
-        # base while the firefly upload directory adds the www-data offset.
+        # base. mariadb adds the image's mysql offset (999), and the firefly directories add www-data's (33).
         - { dir: vaultwarden, id: 10000 }
-        - { dir: mariadb, id: 10000 }
+        - { dir: mariadb, id: 10999 }
         - { dir: calibre/config, id: 10000 }
         - { dir: calibre/ingest, id: 10000 }
         - { dir: calibre/library, id: 10000 }
         - { dir: firefly/upload, id: 10033 }
+        - { dir: firefly/logs, id: 10033 }
       loop_control:
         label: "{{ item.dir }}"
       register: automation_data_dirs

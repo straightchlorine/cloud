@@ -38,14 +38,14 @@
   delay: 10
   tags: [post_validation]
 
-- name: Verify Firefly can write its upload directory
+- name: Verify Firefly can write its upload and log directories
   # A write failure here is silent, because Firefly answers attachment requests with HTTP 200 while nothing lands on
   # disk.
   # Only the container's own view of the bind mount proves that it can write.
   ansible.builtin.command:
     cmd: >-
       docker compose -f {{ automation_stack_home }}/docker-compose.yml
-      exec -T firefly test -w /var/www/html/storage/upload
+      exec -T firefly test -w /var/www/html/storage/upload -a -w /var/www/html/storage/logs
   become: true
   become_user: "{{ ansible_user }}"
   changed_when: false
@@ -118,4 +118,19 @@
   delay: 3
   changed_when: false
   no_log: true
+  tags: [post_validation]
+
+- name: Verify MariaDB owns every file in its data directory
+  # Ping still passes when the files belong to another user, because mariadbd keeps the files it opened at startup.
+  # Only creating a new file fails, so ALTER TABLE errors out and Firefly migrations fail silently.
+  ansible.builtin.command: >-
+    docker compose exec -T mariadb find /var/lib/mysql ! -user mysql -print -quit
+  args:
+    chdir: "{{ automation_stack_home }}"
+  become: true
+  become_user: "{{ ansible_user }}"
+  register: automation_mariadb_foreign_files
+  changed_when: false
+  failed_when: >-
+    automation_mariadb_foreign_files.rc != 0 or automation_mariadb_foreign_files.stdout | length > 0
   tags: [post_validation]
