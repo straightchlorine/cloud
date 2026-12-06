@@ -113,7 +113,7 @@ fi
 echo "-- Containers --"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   ps_out="$(docker compose -f "$STACK_HOME/docker-compose.yml" ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
-  for svc in vaultwarden firefly firefly-cron mariadb watchtower; do
+  for svc in vaultwarden firefly firefly-cron mariadb freshrss watchtower; do
     if [ "$svc" = "firefly-cron" ]; then
       # This is the sleep sidecar described in post_deploy_validate.yml.
       # A clean last exit code means healthy, because the container leaves State=running between its restarts.
@@ -148,6 +148,11 @@ if [ -n "$PRIMARY_IP" ]; then
     note_ok "firefly web responds ($code)"
   else
     note_left "firefly web not responding (got $code)"
+  fi
+  if curl -fsS -o /dev/null --max-time 5 "http://$PRIMARY_IP:8086/i/" 2>/dev/null; then
+    note_ok "freshrss web responds"
+  else
+    note_left "freshrss web not responding"
   fi
 fi
 

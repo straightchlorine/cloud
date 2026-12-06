@@ -23,6 +23,8 @@
       - automation_trusted_proxies
       - automation_restic_enabled
       - automation_backup_enabled
+      - vault_freshrss_admin_password
+      - vault_freshrss_api_password
     validation_supported_os_families: [Debian]
     vault_placeholders:
       - { var: "vault_firefly_app_key", value: "your-firefly-app-key" }
@@ -30,6 +32,8 @@
       - { var: "vault_firefly_db_password", value: "your-firefly-db-password" }
       - { var: "vault_vaultwarden_admin_token", value: "your-vaultwarden-admin-token" }
       - { var: "vault_watchtower_api_token", value: "your-watchtower-api-token" }
+      - { var: "vault_freshrss_admin_password", value: "your-freshrss-admin-password" }
+      - { var: "vault_freshrss_api_password", value: "your-freshrss-api-password" }
   tags: [validation]
 
 - name: Require the consistent dumps the off-site backup relies on
@@ -108,4 +112,17 @@
     and ('"' not in vault_firefly_app_key))
     and not ((vault_firefly_app_key | length == 51)
     and (vault_firefly_app_key is match('^base64:[A-Za-z0-9+/]{43}={1,2}$')))
+  tags: [validation]
+
+- name: Require FreshRSS passwords the first-start install passes through intact
+  # The image's entrypoint evals FRESHRSS_USER and word-splits it: whitespace would cut the password, and shell
+  # characters would run as code. The install runs once, so a mangled password would stick.
+  ansible.builtin.fail:
+    msg: >-
+      {{ item }} must be at least 16 characters of A-Z, a-z, 0-9, '.', '_' or '-'
+      (generate with: openssl rand -hex 16); got {{ lookup('ansible.builtin.vars', item) | length }} characters.
+  when: lookup('ansible.builtin.vars', item) is not match('^[A-Za-z0-9._-]{16,}$')
+  loop:
+    - vault_freshrss_admin_password
+    - vault_freshrss_api_password
   tags: [validation]

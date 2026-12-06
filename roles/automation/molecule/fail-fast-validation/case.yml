@@ -18,6 +18,7 @@
         automation_restic_enabled: "{{ molecule_case.automation_restic_enabled }}"
         automation_restic_repository: "{{ molecule_case.automation_restic_repository }}"
         automation_restic_password: "{{ molecule_case.automation_restic_password }}"
+        vault_freshrss_api_password: "{{ molecule_case.vault_freshrss_api_password }}"
 
     - name: Run automation validate.yml on the play vars alone
       # The repository is genuinely undefined here: reading a missing dict key in the mapping above raises a dict error

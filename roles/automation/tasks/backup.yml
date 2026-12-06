@@ -15,8 +15,8 @@
     common_snapshot_hour: "{{ automation_backup_schedule_hour }}"
     common_snapshot_minute: "{{ automation_backup_schedule_minute }}"
     common_snapshot_summary: >-
-      MariaDB dump, Vaultwarden snapshot + attachments, the stack .env and the
-      Calibre DB snapshots
+      MariaDB dump, Vaultwarden snapshot + attachments, the stack .env, the
+      Calibre DB snapshots and the FreshRSS user databases
     common_snapshot_steps:
       # The snapshot schedule is set so these dumps are finished before the restic job ships them.
       - |
@@ -38,6 +38,16 @@
                       "{{ automation_data_path }}"/calibre/library/metadata.db; do
                 [ -f "$db" ] || continue
                 sqlite3 -cmd '.timeout 5000' "$db" ".backup '$WORK/calibre-databases/$(basename "$db")'"
+            done
+        fi
+      - |
+        # One SQLite database per FreshRSS user; the feed cron may be writing, hence the busy timeout.
+        if [ -d "{{ automation_data_path }}/freshrss/users" ]; then
+            mkdir -p "$WORK/freshrss"
+            for db in "{{ automation_data_path }}"/freshrss/users/*/db.sqlite; do
+                [ -f "$db" ] || continue
+                user=$(basename "$(dirname "$db")")
+                sqlite3 -cmd '.timeout 5000' "$db" ".backup '$WORK/freshrss/$user.sqlite'"
             done
         fi
   when: automation_backup_enabled

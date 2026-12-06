@@ -9,6 +9,7 @@ molecule_case_defaults:
   automation_stack_home: /home/automation/stack
   automation_backup_enabled: true
   automation_restic_enabled: false
+  vault_freshrss_api_password: molecule-freshrss-api-pass
 
 molecule_cases:
   - id: trusted-proxies-undefined
@@ -48,3 +49,7 @@ molecule_cases:
     automation_restic_enabled: true
     automation_restic_repository: /srv/molecule-restic/automation
     automation_restic_password: short
+  - id: freshrss-password-shell-chars
+    # The entrypoint would eval the $( ) on the container's first start.
+    expect: "vault_freshrss_api_password must be at least 16 characters of A-Z, a-z, 0-9, '.', '_' or '-'"
+    vault_freshrss_api_password: "molecule $(id) pass"

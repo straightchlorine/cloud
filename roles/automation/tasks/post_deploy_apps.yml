@@ -79,6 +79,28 @@
   changed_when: false
   tags: [post_validation]
 
+- name: Verify FreshRSS serves its web UI
+  # The first start installs FreshRSS and fetches every feed of the new user before Apache answers.
+  ansible.builtin.uri:
+    url: "http://{{ primary_ip }}:{{ automation_freshrss_port }}/i/"
+    method: GET
+    timeout: 10
+  register: automation_freshrss_health
+  until: automation_freshrss_health.status == 200
+  retries: 20
+  delay: 5
+  tags: [post_validation]
+
+- name: Verify FreshRSS can write its data directory
+  # Run as www-data, the user Apache writes as: root writes through a wrong group, and the UI still answers.
+  ansible.builtin.command: >-
+    docker compose -f {{ automation_stack_home }}/docker-compose.yml
+    exec -T -u www-data freshrss test -w /var/www/FreshRSS/data
+  become: true
+  become_user: "{{ ansible_user }}"
+  changed_when: false
+  tags: [post_validation]
+
 - name: Verify MariaDB answers ping
   # The root user has no known password because MARIADB_RANDOM_ROOT_PASSWORD is never captured.
   # So the check authenticates as the vault-managed firefly user, and MYSQL_PWD keeps that password out of the process

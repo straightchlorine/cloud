@@ -18,6 +18,7 @@ firewall_common_ports:
   - {port: 8081, comment: "Vaultwarden"}
   - {port: 8082, comment: "Firefly III"}
   - {port: 8083, comment: "Calibre-Web"}
+  - {port: 8086, comment: "FreshRSS"}
 
 # Watchtower's HTTP API can trigger image updates, not just read metrics.
 # These ports are therefore open to the monitoring host only, unlike the LAN-wide ports above.

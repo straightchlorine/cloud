@@ -51,7 +51,7 @@
         compose_data: "{{ compose_file | from_yaml }}"
       ansible.builtin.assert:
         that:
-          - compose_data.services | length == 7
+          - compose_data.services | length == 8
           - "'vaultwarden:' in compose_file"
           - "'fireflyiii/core:latest' in compose_file"
           - "'mariadb:11.8.9' in compose_file"
@@ -80,6 +80,26 @@
             'networks' not in compose_data
             or (compose_data.networks is mapping and compose_data.networks | length > 0)
         fail_msg: "docker-compose.yml rendered wrong:\n{{ compose_file }}"
+        quiet: true
+
+    - name: Assert the FreshRSS service
+      vars:
+        freshrss: "{{ (files.compose | from_yaml).services.freshrss }}"
+      ansible.builtin.assert:
+        that:
+          - freshrss.image == 'freshrss/freshrss:1.31.0'
+          # Pinned on purpose: an image update migrates the user databases.
+          - "'labels' not in freshrss or 'com.centurylinklabs.watchtower.enable=true' not in freshrss.labels"
+          - >-
+            'FRESHRSS_INSTALL=--api-enabled --base-url https://news.example.test --db-type sqlite
+            --default-user admin --language en' in freshrss.environment
+          - >-
+            'FRESHRSS_USER=--user admin --password ${FRESHRSS_ADMIN_PASSWORD}
+            --api-password ${FRESHRSS_API_PASSWORD} --language en' in freshrss.environment
+          - "'TRUSTED_PROXY=100.64.0.0/10' in freshrss.environment"
+          - "'/mnt/data/freshrss:/var/www/FreshRSS/data' in freshrss.volumes"
+          - "'molecule-freshrss' not in files.compose"
+        fail_msg: "freshrss rendered wrong: {{ freshrss }}"
         quiet: true
 
     - name: Assert Watchtower's schedule actually runs
@@ -128,6 +148,7 @@
         - { key: vaultwarden, port: 8081 }
         - { key: firefly, port: 8082 }
         - { key: calibre-web-automated, port: 8083 }
+        - { key: freshrss, port: 8086 }
 
     - name: Assert the compose builder's block layout
       ansible.builtin.assert:
@@ -148,6 +169,8 @@
           - "'WATCHTOWER_API_TOKEN=\"' ~ vault_watchtower_api_token ~ '\"' in files.env"
           - "'FIREFLY_APP_KEY=\"' ~ vault_firefly_app_key ~ '\"' in files.env"
           - "'FIREFLY_STATIC_CRON_TOKEN=\"' ~ vault_firefly_static_cron_token ~ '\"' in files.env"
+          - "'FRESHRSS_ADMIN_PASSWORD=\"' ~ vault_freshrss_admin_password ~ '\"' in files.env"
+          - "'FRESHRSS_API_PASSWORD=\"' ~ vault_freshrss_api_password ~ '\"' in files.env"
         fail_msg: ".env is missing a secret: {{ files.env }}"
         quiet: true
 
@@ -177,6 +200,8 @@
           - "'mktemp -d' in files.backup"
           - "'mv \"$WORK\" \"$DEST/$STAMP\"' in files.backup"
           - "'$WORK/calibre-databases' in files.backup"
+          - "'freshrss/users/*/db.sqlite' in files.backup"
+          - "\".backup '$WORK/freshrss/$user.sqlite'\" in files.backup"
         fail_msg: "backup script or cron wrong: {{ files.backup }}\n{{ automation_root_crontab.stdout }}"
         quiet: true
 
@@ -226,6 +251,24 @@
       loop: "{{ automation_data_dirs.results }}"
       loop_control:
         label: "{{ item.item.dir }}"
+
+    - name: Stat the FreshRSS data directory
+      ansible.builtin.stat:
+        path: "{{ automation_data_path }}/freshrss"
+      register: automation_freshrss_dir
+
+    - name: Assert the FreshRSS data directory is container root's, group www-data
+      # Remap base 10000; www-data is 33 inside the image, so its group maps to 10033.
+      ansible.builtin.assert:
+        that:
+          - automation_freshrss_dir.stat.isdir
+          - automation_freshrss_dir.stat.uid == 10000
+          - automation_freshrss_dir.stat.gid == 10033
+          - automation_freshrss_dir.stat.mode == '0775'
+        fail_msg: >-
+          freshrss owned {{ automation_freshrss_dir.stat.uid }}:{{ automation_freshrss_dir.stat.gid }}
+          mode {{ automation_freshrss_dir.stat.mode }}
+        quiet: true
 
     - name: Read the stack unit state
       ansible.builtin.command: systemctl {{ item.state }} stack

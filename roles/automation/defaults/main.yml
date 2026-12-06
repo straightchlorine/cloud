@@ -1,6 +1,6 @@
 ---
-# The application images float on :latest and carry the watchtower label, while mariadb and the firefly-cron sidecar
-# are pinned.
+# The application images float on :latest and carry the watchtower label, while mariadb, the firefly-cron sidecar and
+# freshrss are pinned.
 
 # These paths derive from the inventory's ansible_user, which owns the stack.
 # The ansible_user_dir and ansible_user_id facts must not be used, because under become they resolve to root.
@@ -16,9 +16,14 @@ automation_specific_packages:
 automation_vaultwarden_port: 8081
 automation_firefly_port: 8082
 automation_calibre_port: 8083
+automation_freshrss_port: 8086
 
 automation_subdomain_vaultwarden: "vaultwarden"
 automation_subdomain_firefly: "firefly"
+automation_subdomain_freshrss: "news"
+
+# FreshRSS creates this account on its first start only; later password changes go through its web UI.
+automation_freshrss_admin_user: "admin"
 
 # automation_trusted_proxies is Firefly's TRUSTED_PROXIES allow-list of request sources.
 # It has no default and must be set in host_vars, scoped to the tailnet or LAN.
@@ -239,6 +244,40 @@ automation_compose_services:
       reservations:
         memory: 512M
         cpus: "0.5"
+
+  # Pinned without the watchtower label: an image update migrates the user databases, so a bump waits for a snapshot.
+  - service_name: freshrss
+    service_image: "freshrss/freshrss:1.31.0"
+    service_ports:
+      - host: "{{ automation_freshrss_port }}"
+        container: 80
+        bind_ip: "{{ primary_ip }}"
+    service_environment:
+      - "TZ={{ timezone }}"
+      # The image's own cron refreshes every feed at these minutes.
+      - "CRON_MIN=1,31"
+      # Apache's RemoteIPInternalProxy takes a space-separated list.
+      - "TRUSTED_PROXY={{ automation_trusted_proxies | replace(',', ' ') }}"
+      # Both run on the first start only, while data/config.php is missing. The entrypoint evals and word-splits them,
+      # so validate.yml limits the passwords to characters that survive that.
+      - >-
+        FRESHRSS_INSTALL=--api-enabled
+        --base-url https://{{ automation_subdomain_freshrss }}.{{ domain_name }}
+        --db-type sqlite --default-user {{ automation_freshrss_admin_user }} --language en
+      - >-
+        FRESHRSS_USER=--user {{ automation_freshrss_admin_user }} --password ${FRESHRSS_ADMIN_PASSWORD}
+        --api-password ${FRESHRSS_API_PASSWORD} --language en
+    service_volumes:
+      - "{{ automation_data_path }}/freshrss:/var/www/FreshRSS/data"
+    service_networks:
+      - stack
+    service_resources:
+      limits:
+        memory: 256M
+        cpus: "0.5"
+      reservations:
+        memory: 64M
+        cpus: "0.1"
 
 # The stack declares no named volumes because every service volume is a bind mount under automation_data_path.
 automation_compose_volumes: []

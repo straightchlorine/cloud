@@ -68,6 +68,17 @@
     recurse: true
   become: true
 
+- name: Create the FreshRSS data directory owned by container root and group www-data
+  # The entrypoint runs as root, chgrps the tree to www-data and adds g+w; Apache then writes as www-data.
+  # Not recursive: resetting the group on every deploy would leave a running container unable to write.
+  ansible.builtin.file:
+    path: "{{ automation_data_path }}/freshrss"
+    state: directory
+    owner: "{{ common_dockremap_uid }}"
+    group: "{{ (common_dockremap_gid | int) + 33 }}"
+    mode: "0775"
+  become: true
+
 - name: Create the stack home directory
   ansible.builtin.file:
     path: "{{ item }}"
@@ -114,6 +125,7 @@
       - vaultwarden
       - firefly
       - mariadb
+      - freshrss
       - watchtower
     compose_env_vars: "{{ automation_env_vars | combine(common_watchtower_env_vars) }}"
     automation_env_vars:
@@ -121,6 +133,8 @@
       FIREFLY_STATIC_CRON_TOKEN: "{{ vault_firefly_static_cron_token }}"
       FIREFLY_DB_PASSWORD: "{{ vault_firefly_db_password }}"
       VAULTWARDEN_ADMIN_TOKEN: "{{ vault_vaultwarden_admin_token }}"
+      FRESHRSS_ADMIN_PASSWORD: "{{ vault_freshrss_admin_password }}"
+      FRESHRSS_API_PASSWORD: "{{ vault_freshrss_api_password }}"
       # This optional CWA metadata key stays empty until vault_hardcover_token is set.
       # That lets molecule and test deploys without the vault variable still render.
       HARDCOVER_TOKEN: "{{ vault_hardcover_token if vault_hardcover_token is defined else '' }}"

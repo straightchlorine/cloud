@@ -11,7 +11,7 @@ vault_letsencrypt_email: "admin@yourdomain.com"
 # DNS Server (pi-dns)
 vault_pihole_webpassword: "your-secure-web-password"
 
-# Automation Stack (pi-automation): vaultwarden, firefly, watchtower
+# Automation Stack (pi-automation): vaultwarden, firefly, watchtower, freshrss
 # Generate: openssl rand -base64 32
 vault_vaultwarden_admin_token: "your-vaultwarden-admin-token"
 # Firefly APP_KEY - EXACTLY 32 random alphanumeric characters, or the
@@ -26,6 +26,10 @@ vault_firefly_static_cron_token: "your-firefly-static-cron-token"
 # Generate: openssl rand -base64 32 (MariaDB firefly user password)
 vault_firefly_db_password: "your-firefly-db-password"
 vault_watchtower_api_token: "your-watchtower-api-token"
+# Generate each: openssl rand -hex 16 (16+ chars of A-Za-z0-9._- only; used once, at FreshRSS's first start).
+# The API password is what newsboat and phone apps log in with.
+vault_freshrss_admin_password: "your-freshrss-admin-password"
+vault_freshrss_api_password: "your-freshrss-api-password"
 
 # Monitoring Stack (debian-monitoring)
 vault_grafana_admin_password: "your-secure-grafana-password"

@@ -5,7 +5,7 @@ redeployed onto it and still runs the previous backup engine. Check the reposito
 `restic-job exec automation snapshots` first and never init it.
 
 Docker compose stack on a Raspberry Pi: Vaultwarden, Firefly III (+ MariaDB and a cron sidecar), Calibre-Web
-Automated, Watchtower, cAdvisor. TLS terminates at the central reverse proxy; the role publishes plain HTTP on
+Automated, FreshRSS, Watchtower, cAdvisor. TLS terminates at the central reverse proxy; the role publishes plain HTTP on
 `primary_ip`, reached over the tailnet.
 
 ## Services
@@ -17,6 +17,7 @@ Automated, Watchtower, cAdvisor. TLS terminates at the central reverse proxy; th
 | Calibre-Web Automated | 8083 | ebook library; ships `admin`/`admin123`, change at first login |
 | Watchtower | 8084 | firewall-limited to the Prometheus scrape source; label-gated nightly updates |
 | cAdvisor | 8085 | firewall-limited to the Prometheus scrape source |
+| FreshRSS | 8086 | RSS reader on SQLite; `news.<domain>` via the central proxy |
 | MariaDB, firefly-cron | compose-internal | see below |
 
 - **MariaDB** is pinned (`mariadb:11.8.9`) and unlabelled, so DB upgrades are never automatic. Root has a throwaway
@@ -24,6 +25,13 @@ Automated, Watchtower, cAdvisor. TLS terminates at the central reverse proxy; th
   (unix_socket auth). Backups dump via the `firefly` user.
 - **firefly-cron** (`alpine:3.20`, pinned) does `wget` the cron endpoint, `sleep 60`, exit 0, and Docker restarts it.
   `State=running` holds only ~60 s of each ~62 s cycle, so health is judged by the last exit code (0 = clean).
+- **FreshRSS** is pinned (`freshrss/freshrss:1.31.0`) and unlabelled: an image update migrates the user databases,
+  so bump it by hand after the nightly snapshot. The first start installs it with the Google Reader API on and
+  creates `automation_freshrss_admin_user` from the two vault passwords; later starts skip both (the install keys
+  off `data/config.php`), so changing a vault password afterwards changes nothing - use the web UI. Clients
+  (newsboat, phone apps) log in with the API password at `https://news.<domain>/api/greader.php`. More users:
+  Administration -> Users, or `docker exec freshrss cli/create-user.php --user <name> --password <pw>`. Restore: stop
+  the container, copy `freshrss/<user>.sqlite` from a snapshot over `freshrss/users/<user>/db.sqlite`.
 - Other images float (`latest`) under Watchtower.
 - node_exporter and hardware metrics come from `prometheus-exporters`, not this role.
 
@@ -65,7 +73,8 @@ Defaults in `defaults/main.yml`; per-host values in `inventory/production/host_v
 
 Vault: `vault_vaultwarden_admin_token`, `vault_firefly_app_key` (exactly 32 alphanumeric chars; a bare base64 key
 500s every route), `vault_firefly_static_cron_token`, `vault_firefly_db_password`, `vault_watchtower_api_token`,
-`vault_restic_automation_password`.
+`vault_freshrss_admin_password`, `vault_freshrss_api_password` (16+ chars of `A-Za-z0-9._-`: the image's entrypoint
+evals them), `vault_restic_automation_password`.
 
 ## Storage
 
@@ -96,9 +105,10 @@ Teardown removes the unit, compose project, management script, backup script/cro
 ## Validation
 
 - `validate.yml`: required variables set and not vault placeholders, Debian-family OS, parent dirs of stack paths
-  exist, `automation_trusted_proxies` is not `**`.
-- `post_deploy_validate.yml`: vaultwarden, firefly, mariadb, watchtower running; firefly-cron last exit code 0;
-  Vaultwarden `/alive` and Firefly frontend answer; `mariadb-admin ping`.
+  exist, `automation_trusted_proxies` is not `**`, Firefly key formats, FreshRSS password characters.
+- `post_deploy_validate.yml`: vaultwarden, firefly, mariadb, freshrss, watchtower running; firefly-cron last exit
+  code 0; Vaultwarden `/alive`, Firefly, Calibre and FreshRSS answer, each can write its data mount; `mariadb-admin
+  ping`.
 
 ## Constraints
 

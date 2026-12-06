@@ -12,6 +12,8 @@ vault_firefly_static_cron_token: 0123456789abcdef0123456789abcdef
 vault_firefly_db_password: molecule-test-db-password
 vault_vaultwarden_admin_token: molecule-test-admin-token
 vault_watchtower_api_token: molecule-test-watchtower-token
+vault_freshrss_admin_password: molecule-freshrss-admin
+vault_freshrss_api_password: molecule-freshrss-api-pass
 automation_trusted_proxies: "100.64.0.0/10"
 automation_data_path: /mnt/data
 automation_stack_home: /home/automation/stack
