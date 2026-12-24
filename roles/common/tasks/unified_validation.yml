@@ -3,7 +3,8 @@
 # validation_context: noun phrase for messages ("automation stack")
 # validation_type:    full | vault (vault placeholders are checked for both)
 # validation_role:    role name, prefixed to every failure message
-# required_variables: names that must be defined and non-empty
+# required_variables: names that must be defined and non-empty (empty string, list or mapping fails)
+# validation_allow_empty: optional; names from required_variables for which an empty list or mapping is valid
 # vault_placeholders: list of {var, value}; a var still equal to value is refused
 # validation_supported_os_families: optional; os_family (from the os role) must be listed
 - name: Validate required validation parameters
@@ -19,9 +20,15 @@
   # Looped on purpose: molecule fail-fast cases read the failing names from .results.
   ansible.builtin.fail:
     msg: "[{{ validation_role }}] Required {{ validation_context }} variable '{{ item }}' is not defined or empty"
+  vars:
+    # The outer default catches a name mapped to an undefined value, which the lookup's own default does not.
+    validation_value: "{{ lookup('ansible.builtin.vars', item, default='') | default('') }}"
   when:
     - required_variables is defined
-    - (lookup('ansible.builtin.vars', item, default='') | default('')) == ''
+    - >-
+      validation_value == ''
+      or (validation_value is not string and validation_value is iterable and validation_value | length == 0
+      and not (validation_allow_empty is defined and item in validation_allow_empty))
   loop: "{{ required_variables }}"
   tags: [validation, variable_validation]
 

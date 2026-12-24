@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run this after a deploy to check a host running the restic engine.
 # It covers the pinned binary, the unit files, the per-job files and timers, and the absence of the old backup-*.timer units and /opt/backup.
-# The counterpart is validate-clean.sh, and the host needs passwordless sudo.
+# Systemd hosts are checked for timers, cron hosts (OpenRC) for cron.d entries; the cache directory is read from the
+# job files because it differs per host. The counterpart is validate-clean.sh, and the host needs passwordless sudo.
 # Usage: ./scripts/restic/validate-deploy.sh <ansible-host-alias>
 set -euo pipefail
 
@@ -17,6 +18,9 @@ need_sudo
 
 restic_units=(restic-job@.service restic-job@.timer restic-notify@.service restic-freshness.service
   restic-freshness.timer)
+if [ -d /run/systemd/system ]; then scheduler=systemd; else scheduler=cron; fi
+cache_dir="$(sudo -n sh -c "sed -n 's/^RESTIC_CACHE_DIR=//p' /etc/restic/*.env" | head -n 1)"
+echo "scheduler: $scheduler, cache directory: ${cache_dir:-unknown}"
 
 echo "-- Binary --"
 if /usr/local/bin/restic version 2>/dev/null | grep -qE '^restic [0-9]+\.[0-9]+\.[0-9]+ '; then
@@ -39,25 +43,34 @@ else
 fi
 check_mode /etc/restic 750 root:restic
 check_mode /var/lib/restic 755 restic:restic
-check_mode /var/cache/restic 700 restic:restic
-if sudo -n test -d /var/cache/restic/tmp; then
-  note_ok "/var/cache/restic/tmp (restic's TMPDIR) exists"
+if [ -n "$cache_dir" ]; then
+  check_mode "$cache_dir" 700 restic:restic
+  if sudo -n test -d "$cache_dir/tmp"; then
+    note_ok "$cache_dir/tmp (restic's TMPDIR) exists"
+  else
+    note_left "$cache_dir/tmp missing - pack files would land in tmpfs"
+  fi
 else
-  note_left "/var/cache/restic/tmp missing - pack files would land in tmpfs"
+  note_left "no RESTIC_CACHE_DIR in /etc/restic/*.env"
 fi
 
 echo "-- Units --"
-for u in "${restic_units[@]}"; do
-  if [ -f "/etc/systemd/system/$u" ]; then
-    note_ok "$u installed"
+if [ "$scheduler" = systemd ]; then
+  for u in "${restic_units[@]}"; do
+    if [ -f "/etc/systemd/system/$u" ]; then
+      note_ok "$u installed"
+    else
+      note_left "$u missing"
+    fi
+  done
+  if systemctl is-enabled --quiet restic-freshness.timer && systemctl is-active --quiet restic-freshness.timer; then
+    note_ok "restic-freshness.timer enabled and active"
   else
-    note_left "$u missing"
+    note_left "restic-freshness.timer not enabled and active"
   fi
-done
-if systemctl is-enabled --quiet restic-freshness.timer && systemctl is-active --quiet restic-freshness.timer; then
-  note_ok "restic-freshness.timer enabled and active"
 else
-  note_left "restic-freshness.timer not enabled and active"
+  check_present /etc/cron.d/restic-freshness
+  check_mode /var/log/restic 750 root:root
 fi
 
 echo "-- Jobs --"
@@ -69,20 +82,24 @@ while IFS= read -r env; do
   check_mode "/etc/restic/$j.password" 440 root:restic
   check_mode "/etc/restic/$j.sources" 640 root:restic
   check_mode "/etc/restic/$j.metered" 640 root:restic
-  if systemctl is-enabled --quiet "restic-job@$j.timer" && systemctl is-active --quiet "restic-job@$j.timer"; then
-    note_ok "restic-job@$j.timer enabled and active"
+  if [ "$scheduler" = systemd ]; then
+    if systemctl is-enabled --quiet "restic-job@$j.timer" && systemctl is-active --quiet "restic-job@$j.timer"; then
+      note_ok "restic-job@$j.timer enabled and active"
+    else
+      note_left "restic-job@$j.timer not enabled and active"
+    fi
+    if [ "$(systemctl show -p LoadState --value "restic-job@$j.service")" = loaded ]; then
+      note_ok "restic-job@$j.service loads"
+    else
+      note_left "restic-job@$j.service does not load"
+    fi
   else
-    note_left "restic-job@$j.timer not enabled and active"
-  fi
-  if [ "$(systemctl show -p LoadState --value "restic-job@$j.service")" = loaded ]; then
-    note_ok "restic-job@$j.service loads"
-  else
-    note_left "restic-job@$j.service does not load"
+    check_present "/etc/cron.d/restic-$j"
   fi
   if sudo -n test -e "/var/lib/restic/$j.ok"; then
     note_ok "$j has a good-backup stamp ($(sudo -n stat -c %y "/var/lib/restic/$j.ok"))"
   else
-    echo "[INFO] $j has no good-backup stamp yet - start it once: systemctl start restic-job@$j.service"
+    echo "[INFO] $j has no good-backup stamp yet - start it once with restic-job@$j.service or restic-job cron $j"
   fi
 done < <(sudo -n find /etc/restic -maxdepth 1 -name '*.env' | sort)
 if [ "$jobs" -eq 0 ]; then
@@ -99,13 +116,18 @@ else
 fi
 
 echo "-- Legacy install retired --"
-legacy="$(find /etc/systemd/system -maxdepth 1 -name 'backup-*.timer' 2>/dev/null | tr '\n' ' ')"
-if [ -n "$legacy" ]; then
-  note_left "legacy backup-*.timer units remain: $legacy"
-else
-  note_ok "no legacy backup-*.timer"
+if [ "$scheduler" = systemd ]; then
+  legacy="$(find /etc/systemd/system -maxdepth 1 -name 'backup-*.timer' 2>/dev/null | tr '\n' ' ')"
+  if [ -n "$legacy" ]; then
+    note_left "legacy backup-*.timer units remain: $legacy"
+  else
+    note_ok "no legacy backup-*.timer"
+  fi
 fi
-if [ -e /opt/backup ]; then
+# The tree legitimately stays when it is the home of the account Ansible connects as (station-arch).
+if getent passwd | grep -q '^[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:/opt/backup:'; then
+  note_ok "/opt/backup is an account's home and stays"
+elif [ -e /opt/backup ]; then
   note_left "/opt/backup still exists"
 else
   note_ok "/opt/backup absent"

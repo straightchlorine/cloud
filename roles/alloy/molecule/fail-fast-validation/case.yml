@@ -1,0 +1,19 @@
+---
+- name: "Case {{ molecule_case.id }}"
+  block:
+    - name: Run alloy validate.yml
+      ansible.builtin.include_role:
+        name: alloy
+        tasks_from: validate
+      vars:
+        alloy_loki_url: "{{ molecule_case.alloy_loki_url }}"
+        alloy_metrics_enabled: "{{ molecule_case.alloy_metrics_enabled }}"
+        alloy_prometheus_url: "{{ molecule_case.alloy_prometheus_url }}"
+        alloy_textfile_directory: "{{ molecule_case.alloy_textfile_directory }}"
+
+    - name: Fail when validation passed
+      ansible.builtin.fail:
+        msg: "case {{ molecule_case.id }} passed validation"
+  rescue:
+    - name: Assert the failure and record the case
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_failure.yml"

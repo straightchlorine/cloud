@@ -13,3 +13,4 @@
            'sources': [supervisor_pull_mount_root ~ '/' ~ supervisor_pull.name],
            'fresh': [{'path': supervisor_pull_mount_root ~ '/' ~ supervisor_pull.name,
                       'max_age_hours': supervisor_pull.source_max_age_hours}]}) }}
+  no_log: true  # carries the repository password

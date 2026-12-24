@@ -251,6 +251,26 @@ else
     bad "regression: the old adopt no longer disturbs rows - this suite's premise changed"
 fi
 
+section "adopt registers files beets calls duplicates"
+# beets matches duplicates on artist and title. Untagged files all share the empty key, and a
+# second download of a song shares its key, so a skip left them with no row on every adopt.
+seed_library
+tone "Solo/Loud.opus" "Solo" "Loud"
+ms --adopt
+eq "fixture: the first copy is registered" "$(q "select count(*) from items where title='Loud'")" 1
+tone "Solo/Loud.1.opus" "Solo" "Loud"
+tone "_.1.opus" "" ""
+tone "_.2.opus" "" ""
+ms --adopt
+eq "adopt exits 0" "$RC" 0
+has "it registers the copy and both untagged files" "$OUT" "to register: 3 file"
+eq "the copy has its own row" "$(q "select count(*) from items where artist='Solo' and title='Loud'")" 2
+eq "both untagged files have a row" "$(q "select count(*) from items where cast(path as text) like '%_.%.opus' and title=''")" 2
+rows=$(q "select count(*) from items")
+ms --adopt
+has "a second adopt finds nothing to register" "$OUT" "to register: 0 file"
+eq "and adds no row" "$(q "select count(*) from items")" "$rows"
+
 section "adopt under a UTF-8 locale"
 # comm judges "sorted" by the locale's collation, but the lists are byte-sorted (C).
 # On a host in en_GB.UTF-8 comm therefore stops with "file 2 is not in sorted order"
@@ -404,13 +424,12 @@ if [ "$NETWORK" = 1 ]; then
     : > "$T/ntfy.log"
     ms --upgrade all
     eq "upgrade exits 0" "$RC" 0
-    has "upgrade counts the tracks it dropped, not the ones it matched" "$(ntfy)" "upgrade done \| 0 of 5 track\(s\) got a release; 5 found none"
-    eq "tracks that matched nothing lose their row (adopt restores them)" "$(q "select count(*) from items")" 0
-    ms --adopt
-    eq "adopt re-registers what the upgrade dropped" "$(q "select count(*) from items")" 5
+    has "upgrade counts the tracks it dropped, not the ones it matched" "$(ntfy)" "upgrade done \| 0 of 5 track\(s\) got a release; 5 found none and were registered again"
+    eq "tracks that matched nothing are registered again by the upgrade itself" "$(q "select count(*) from items")" 5
     ms --retag
     eq "retag exits 0" "$RC" 0
     has "retag reports" "$(ntfy)" "retag done"
+    eq "and leaves no recent track without its row" "$(q "select count(*) from items")" 5
 else
     skip "upgrade/retag (need MusicBrainz)"
 fi
@@ -585,6 +604,11 @@ if out=$(python3 -I roles/media/tests/test_media_common.py 2>&1); then
     ok "$(printf '%s' "$out" | tail -1)"
 else
     bad "media_common unit checks" "$(printf '%s' "$out" | grep '^FAIL' | tr '\n' '~')"
+fi
+if out=$(python3 -I roles/media/tests/test_ytdlp_titles.py 2>&1); then
+    ok "$(printf '%s' "$out" | tail -1)"
+else
+    bad "yt-dlp title rules" "$(printf '%s' "$out" | grep '^FAIL' | tr '\n' '~')"
 fi
 
 section "complete: finish a partly matched album"
@@ -1024,6 +1048,7 @@ before_n=$(wc -l < "$DEC")
 out=$(SSH="$T/fake-ssh" FZF="$T/fake-fzf" LIB="$LIBD" roles/media/files/pick-core.sh remove media 'album:Gone Album' --delete --yes 2>&1)
 has "pick remove --delete deletes the picked tracks" "$out" "deleted 2 file\(s\) and their rows"
 has "and names each file" "$out" "deleted: /music/Doomed/Gone/01 Gone 1.opus"
+has "and logs it for the cleanup report" "$(cat "$LIBD/state/review/deleted.log")" "	/music/Doomed/Gone/01 Gone 1.opus"
 eq "the rows and the emptied album row are gone" "$(q "select count(*) from items where artist='Doomed'") $(q "select count(*) from albums where album='Gone Album'")" "0 0"
 eq "the files, the cover and the emptied folders are gone" "$([ -e "$LIBD/music/Doomed" ] && echo there || echo gone)" gone
 eq "nothing went to the quarantine" "$(find "$LIBD/removed" -type f | wc -l)" 0

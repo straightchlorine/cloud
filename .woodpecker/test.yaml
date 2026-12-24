@@ -26,6 +26,8 @@ matrix:
     - gpu-qp
     - restic
     - supervisor
+    - backup
+    - alloy
 
 steps:
   - name: molecule

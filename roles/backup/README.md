@@ -22,3 +22,9 @@ connection user first (`playbooks/bootstrap.yml`) and set `ansible_user: ansible
 Run it only after the replacement is proven: `/opt/backup` holds the legacy Storage Box key, so removing it before the
 `supervisor-wyse` job has a good snapshot leaves no off-site copy. Once no host carries the coordinator, delete this
 role together with `playbooks/backup-teardown.yml`.
+
+## Tests
+
+`molecule/teardown` lays out a fake coordinator (units, both trees, `backup-user` sudoers, plain restic copy,
+fuse line), checks the unconfirmed refusal, runs the real teardown and verifies the removals, the kept
+look-alikes (`dpkg-db-backup.service`, `ansible-backup` sudoers) and the stock `backup` account.

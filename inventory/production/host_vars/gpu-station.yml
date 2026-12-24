@@ -22,3 +22,4 @@ prometheus_role: "gpu-qp"
 # The monitoring host is on another subnet, so it is allowed explicitly.
 firewall_rules:
   - {port: 9100, proto: "tcp", src: "192.168.20.5", comment: "Node Exporter metrics (Prometheus scrape)"}
+  - {port: 9835, proto: "tcp", src: "192.168.20.5", comment: "GPU exporter metrics (Prometheus scrape)"}

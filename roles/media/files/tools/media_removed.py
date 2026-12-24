@@ -192,6 +192,20 @@ def candidates(known, facts, idx):
     return list(found.values()), missing
 
 
+def keeper_ok(tags, before, row):
+    """Whether the library row is at least as good as the removed file: lossless beats lossy, lossy compares bitrate,
+    and a lossless file also needs the same album (recording-id tags can be wrong). Unreadable tags never pass."""
+    if tags is None:
+        return False
+    mine = mc.FORMAT_RANK.get((tags.format or "").upper(), 1)
+    theirs = mc.FORMAT_RANK.get((row.format or "").upper(), 1)
+    if theirs != mine:
+        return theirs > mine
+    if mine > 1:
+        return mc.key(tags.album or before.get("album") or "") == mc.key(row.album or "")
+    return (row.bitrate or 0) >= (tags.bitrate or 0)
+
+
 def judge(path, known, idx, cache):
     """The verdict on one removed file: {path, size, cls, why, keeper, score}."""
     moved = "moved by hand" if known is None else ('"%s"' % known["note"] if known["note"] else "no note")
@@ -212,17 +226,20 @@ def judge(path, known, idx, cache):
         if theirs is None:
             missing.append("could not read %s" % mc.path_of(row))
             continue
-        scored.append((mc.fingerprint_match(mine, theirs)[0], mc.path_of(row), (row.length or 0) - facts["length"]))
+        scored.append((mc.fingerprint_match(mine, theirs)[0], mc.path_of(row), (row.length or 0) - facts["length"], row))
     best = max(scored, default=None)
     if best:
         verdict.update(score=best[0], keeper=best[1])
     # The fingerprint covers only the start, where an extended mix and its radio edit are the same, so a duplicate also
     # needs the lengths to agree.
-    if best and best[0] >= DUPLICATE_AT and abs(best[2]) <= mc.PROBABLE_SECONDS:
+    same = best and best[0] >= DUPLICATE_AT and abs(best[2]) <= mc.PROBABLE_SECONDS
+    if same and keeper_ok(tags, known["before"], best[3]):
         verdict.update(cls="duplicate", why=moved)
     elif known["pick"]:
         verdict.update(cls="removed on request", why="pick remove; " + (
             "closest file in the library scores %.2f" % best[0] if best else "no copy in the library"))
+    elif same:
+        verdict.update(cls="needs a look", why=moved + "; the library copy is not at least as good (or the album differs)")
     elif best and best[0] >= DUPLICATE_AT:
         verdict.update(cls="different cut", why="%s; the same start, but the library file is %.0f s %s" % (
             moved, abs(best[2]), "longer" if best[2] > 0 else "shorter"))

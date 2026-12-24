@@ -7,6 +7,8 @@ molecule_case_defaults:
   firewall_ssh_sources: []
   firewall_common_ports: []
   firewall_ports: []
+  firewall_rules: []
+  firewall_docker_user_filter: false
 
 molecule_cases:
   - id: policy-incoming-invalid
@@ -35,3 +37,11 @@ molecule_cases:
     expect: firewall_ssh_sources is set, so port 22 must not be in
     firewall_ssh_sources: [192.168.100.20]
     firewall_ports: [22]
+  - id: docker-user-rule-proto-any
+    expect: with firewall_docker_user_filter, firewall_rules entries that set src and port need proto
+    firewall_docker_user_filter: true
+    firewall_rules: [{ port: 8085, proto: any, src: 192.168.20.5 }]
+  - id: docker-user-rule-bad-src
+    expect: with firewall_docker_user_filter, firewall_rules entries that set src and port need proto
+    firewall_docker_user_filter: true
+    firewall_rules: [{ port: 8085, src: monitoring.lan }]

@@ -15,7 +15,9 @@ Schema, with an example: `defaults/main.yml`. The wiring for the Wyse: `inventor
 
 1. `restic-job@dns.timer` fires. The job's drop-in has `RequiresMountsFor=/mnt/restic-pull/dns`, so systemd
    starts the role's `mnt-restic\x2dpull-dns.mount` unit first. A failed mount means the job does not start,
-   and restic's `OnFailure=` notifies it.
+   and restic's `OnFailure=` notifies it. One exception: when the mount times out after sshfs has already
+   attached, systemd kills sshfs but still reports the unit mounted, so the job starts and its source check
+   fails with "Transport endpoint is not connected". The mount unit's journal shows "Mounting timed out".
 2. The mount is `fuse.sshfs`, `ro`, with `allow_other` (root mounts, so the restic user can read), the pull
    key and a pinned host key (`StrictHostKeyChecking=yes`).
 3. The job refuses to run when the mount's directory is older than `source_max_age_hours` (its `fresh` guard)

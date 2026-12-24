@@ -58,10 +58,10 @@
     state: absent
   loop: [/opt/backup, /opt/enterprise-backup]
 
-- name: Find sudoers files that grant the backup account
+- name: Find the legacy backup-user sudoers file
   ansible.builtin.find:
     paths: /etc/sudoers.d
-    contains: 'backup\s'
+    patterns: [backup-user]
   register: backup_teardown_sudoers
 
 - name: Remove the backup account's sudo grants
@@ -113,10 +113,10 @@
     recurse: true
   register: backup_teardown_unit_files_after
 
-- name: Find sudoers files that still grant the backup account
+- name: Find the legacy backup-user sudoers file again
   ansible.builtin.find:
     paths: /etc/sudoers.d
-    contains: 'backup\s'
+    patterns: [backup-user]
   register: backup_teardown_sudoers_after
 
 - name: Look at the legacy base trees

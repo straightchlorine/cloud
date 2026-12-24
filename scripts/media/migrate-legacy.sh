@@ -6,6 +6,7 @@
 #   1. old layout: migrate-legacy.sh export  (writes /mnt/data/migration; copy it off-Pi too)
 #   2. new layout: deploy with -e common_start_stack=false so Navidrome never starts,
 #                  then migrate-legacy.sh restore
+#                  (refuses a non-empty library.db, archive or navidrome.db; --force overwrites)
 #   3. redeploy normally
 #
 # Env overrides: LIB (/mnt/data), OLD_STACK (~/music-stack or ~/stack), STACK (~/stack).
@@ -17,6 +18,8 @@ LIB="${LIB:-/mnt/data}"
 OLD_STACK="${OLD_STACK:-$([ -d "$HOME/music-stack" ] && echo "$HOME/music-stack" || echo "$HOME/stack")}"
 STACK="${STACK:-$HOME/stack}"
 MIG="$LIB/migration"
+FORCE=0
+[ "${2:-}" != --force ] || FORCE=1
 
 export_legacy() {
     command -v sqlite3 >/dev/null || sudo apt-get install -y sqlite3
@@ -84,6 +87,11 @@ restore_legacy() {
         exit 1
     fi
 
+    local f
+    for f in "$LIB/beets/library.db" "$LIB/state/youtube-archive.txt" "$LIB/navidrome-data/navidrome.db"; do
+        [ "$FORCE" = 1 ] || [ ! -s "$f" ] || { echo "$f is not empty - restore would overwrite it; use restore --force" >&2; exit 1; }
+    done
+
     # Navidrome runs as the stack uid inside the userns-remapped container, so the files need the remapped owner.
     local remap_uid remap_gid
     remap_uid="$(awk -F: '/^dockremap:/{print $2}' /etc/subuid)"
@@ -110,5 +118,5 @@ EOF
 case "${1:-}" in
     export) export_legacy ;;
     restore) restore_legacy ;;
-    *) echo "usage: migrate-legacy.sh export|restore"; exit 2 ;;
+    *) echo "usage: migrate-legacy.sh export|restore [--force]"; exit 2 ;;
 esac

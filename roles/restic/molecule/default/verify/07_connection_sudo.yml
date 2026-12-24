@@ -45,7 +45,6 @@
       - { path: /opt/backup, state: absent }
       - { path: /var/lib/molecule-lockout-home-kept, state: file }
       - { path: /var/lib/molecule-unrelated-kept, state: file }
-      - { path: /var/lib/molecule-self-grant-moved, state: file }
   ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_paths.yml"
 
 - name: Read the account entry recorded while the guard ran

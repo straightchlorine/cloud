@@ -98,6 +98,16 @@
     insertafter: EOF
   when: compose_volumes is defined and compose_volumes | length > 0
 
+- name: Refuse environment values the single-quoted .env form cannot carry
+  # Compose reads '...' literally, with no escapes, so a quote or line break cannot be expressed.
+  ansible.builtin.assert:
+    that:
+      - compose_env_vars.keys() | reject('match', '^[A-Za-z_][A-Za-z0-9_]*\\Z') | list | length == 0
+      - compose_env_vars.values() | map('string') | select('search', "['\\r\\n]") | list | length == 0
+    fail_msg: "compose_env_vars keys must be plain names and values must not contain a single quote or a line break"
+    quiet: true
+  when: compose_env_vars is defined
+
 - name: Generate the environment file from vault secrets
   ansible.builtin.template:
     src: compose-env.j2

@@ -1,0 +1,12 @@
+# The cron jobs append with >>, so each run opens the new file; no copytruncate needed.
+{{ media_library_path }}/logs/*.log {
+    # the directory belongs to the stack user, and logrotate refuses a non-root directory without su
+    su {{ ansible_user }} {{ ansible_user }}
+    weekly
+    rotate {{ media_log_rotation_weeks }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0664 {{ ansible_user }} {{ ansible_user }}
+}

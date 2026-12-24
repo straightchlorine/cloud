@@ -103,14 +103,15 @@ Constraints:
   The lock goes with the process and the yt-dlp archive makes a re-run skip what was downloaded. A track caught
   mid-move that beets has not registered is picked up by `--adopt`.
 - **Retag/upgrade** drop the rows of bare tracks (files stay) and hand the files back to the release pass, because
-  beets applies release metadata only during an album import. A file that finds no release stays out of beets but
-  keeps playing; `--adopt` re-registers it.
+  beets applies release metadata only during an album import. A file that finds no release loses its row for a
+  moment: both modes end with the `--adopt` step, which registers it again as it is.
 - **Reviewed marker**: `--keep` or "use as-is" in an interactive run sets a `reviewed` field plus a `reviewed` prefix
   on `comments` (`reviewed.py` under `beets/plugins`). `--upgrade` and `--retag` skip reviewed tracks; the marker
   travels in the files and `--adopt` restores it. Query: `beet ls -f '$title | $comments' 'reviewed::.'`.
 - **`--adopt` imports only files with no row.** A plain import replaces existing rows (new id, no album row, `reviewed`
-  lost). `adopt.yaml` sets `duplicate_action: skip` (a FLAC next to its Opus twin stays unregistered, still plays) and
-  `lastgenre: auto: no` (an import-event plugin that `autotag: no` does not stop).
+  lost). `adopt.yaml` sets `duplicate_action: keep`: beets calls a file with the artist and title of a library row (or
+  any untagged file) a duplicate, and with `skip` such files never got a row. It also sets `lastgenre: auto: no` (an
+  import-event plugin that `autotag: no` does not stop).
 - **`--pin` / `--complete`** take a checkpoint, then apply the release to the files directly, not by importing them.
   Each file is matched to a release track by title; rows keep their ids and flags. A file whose title is not on the
   release, or whose track the album holds, is left alone and reported. Two files for one track: the closer in length
@@ -171,6 +172,8 @@ Inventory group `music` (hosts `media`, `pi-test-media`); role and playbooks say
 | `media_apply_max_files` | 200; larger `--apply` runs need `--force` |
 | `media_apply_backup_max_age_hours` | 36; `--apply` waits for a running restic job or an older last success |
 | `media_backfill_exclude` | beets query skipped by `--backfill` |
+| `media_log_rotation_weeks` | 8; `logs/*.log` rotate weekly (`/etc/logrotate.d/media`) |
+| `media_db_backup_max_age_days` | 30; the 00:50 `Media housekeeping` cron deletes older `beets/library.db-*` copies (never the live DB, its -wal/-shm/-journal, or the `--apply` checkpoints) and day-old empty folders in `downloads/` and `music/` (`.stfolder` kept) |
 | `media_ssd_format` | off; the ext4 drive is mounted, never formatted |
 | `common_auto_updates_reboot_time` | 05:15, after the backups |
 
@@ -195,6 +198,10 @@ ansible-playbook -i inventory/production playbooks/site.yml \
 
 `scripts/media/probe-library.py` is a read-only report on tags, duplicates, leftovers and DB state:
 `ssh media python3 - < scripts/media/probe-library.py > probe.txt`.
+
+`scripts/media/downloads-worksheet.py` turns `downloads/` into a worksheet and draft review decisions without
+touching the host (usage in its docstring). The project skills `/media-verify`, `/media-downloads` and
+`/media-musicbrainz` drive it, the audit and the MusicBrainz imports step by step over `ssh media-read-only`.
 
 ### New SD card
 

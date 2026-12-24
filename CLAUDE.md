@@ -25,6 +25,8 @@ docs/                   flat topic docs + sections testing/, backup/, monitoring
 .config/molecule/       base config every scenario merges, fail-fast.yml, shared/ test helpers
 ```
 
+Driving the GPU test host: read "Driving gpu-qp" at the top of `roles/gpu-qp/README.md`, then `ssh gpu 'gpu-qp help'`.
+
 ### Reference implementation
 
 **`roles/dns` is the refactored reference role.** Role structure, fail-fast

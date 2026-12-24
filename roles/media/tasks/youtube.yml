@@ -46,6 +46,8 @@
         export GNUPGHOME="$PWD/gnupg"
         mkdir -m 0700 "$GNUPGHOME"
         gpg --batch --quiet --import public.key
+        [ "$(gpg --batch --with-colons --list-keys | awk -F: '$1=="pub"{n++} END{print n}')" = 1 ]
+        gpg --batch --with-colons --list-keys | grep -qx "fpr:::::::::{{ media_ytdlp_key_fingerprint }}:"
         gpg --batch --verify SHA2-256SUMS.sig SHA2-256SUMS
         grep " {{ media_ytdlp_asset }}$" SHA2-256SUMS | sha256sum -c -
       args:
@@ -78,16 +80,22 @@
       https://github.com/denoland/deno/releases/download/v{{ media_deno_version
       }}/deno-{{ ansible_facts.architecture }}-unknown-linux-gnu.zip
   block:
+    - name: Create a private download directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: deno
+      register: media_deno_tmp
+
     - name: Download deno, verified against the release's sha256sum
       ansible.builtin.get_url:
         url: "{{ media_deno_zip }}"
         checksum: "sha256:{{ media_deno_zip }}.sha256sum"
-        dest: /tmp/deno.zip
+        dest: "{{ media_deno_tmp.path }}/deno.zip"
         mode: "0644"
 
     - name: Unpack deno into /usr/local/bin
       ansible.builtin.unarchive:
-        src: /tmp/deno.zip
+        src: "{{ media_deno_tmp.path }}/deno.zip"
         dest: /usr/local/bin
         remote_src: true
         mode: "0755"
@@ -96,8 +104,9 @@
   always:
     - name: Remove the deno download
       ansible.builtin.file:
-        path: /tmp/deno.zip
+        path: "{{ media_deno_tmp.path }}"
         state: absent
+      when: media_deno_tmp.path is defined
 
 - name: Verify yt-dlp and deno run
   ansible.builtin.command: "{{ item }} --version"
@@ -149,6 +158,8 @@
     - {dest: playlists.txt, mode: "0600", content: "{{ vault_youtube_playlists | join('\n') }}\n"}
   loop_control:
     label: "{{ item.dest }}"
+  # -vvv and --diff would print the vault playlist list into ansible.log.
+  no_log: true
 
 - name: Add /usr/local/bin to the cron PATH
   ansible.builtin.cron:
@@ -175,3 +186,29 @@
     - {name: "Media weekly retag", weekday: "0", hour: "4", minute: "15", args: "--retag "}
   loop_control:
     label: "{{ item.name }}"
+
+- name: Rotate the pipeline logs
+  ansible.builtin.template:
+    src: logrotate.j2
+    dest: /etc/logrotate.d/media
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+
+- name: Schedule the housekeeping
+  # Before the nightly sync, so nothing is writing. The -wal/-shm/-journal files are the live
+  # database's own and never go; a folder made in the last day may still be in use. Apply moves
+  # leave folders empty in music/; Syncthing's .stfolder marker stays, or it stops the share.
+  ansible.builtin.cron:
+    name: "Media housekeeping"
+    hour: "0"
+    minute: "50"
+    job: >-
+      find {{ media_library_path }}/beets -maxdepth 1 -name 'library.db-*'
+      ! -name 'library.db-checkpoint-*' ! -name '*-wal' ! -name '*-shm' ! -name '*-journal'
+      -mtime +{{ media_db_backup_max_age_days }} -delete;
+      find {{ media_library_path }}/downloads -mindepth 1 -type d -empty -mmin +1440 -delete;
+      find {{ media_library_path }}/music -mindepth 1 -type d -empty -mmin +1440 ! -name .stfolder -delete
+    user: "{{ ansible_user }}"
+  become: true

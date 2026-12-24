@@ -33,8 +33,8 @@
 - name: Assert the .env carries the secrets
   ansible.builtin.assert:
     that:
-      - env_file is search('NAVIDROME_JWT_SECRET="[0-9a-f]{64}"')
-      - env_file is search('WATCHTOWER_API_TOKEN="molecule-test-watchtower-token"')
+      - env_file is search("NAVIDROME_JWT_SECRET='[0-9a-f]{64}'")
+      - env_file is search("WATCHTOWER_API_TOKEN='molecule-test-watchtower-token'")
     fail_msg: ".env wrong: {{ env_file }}"
 
 - name: Assert the rendered systemd unit

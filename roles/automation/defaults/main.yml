@@ -32,7 +32,7 @@ automation_freshrss_admin_user: "admin"
 # Without a drive everything stays on the SD card.
 automation_ssd_format: false # True lets the role wipe the detected drive.
 automation_ssd_filesystem: "ext4"
-automation_ssd_mount_options: "defaults,noatime,errors=remount-ro"
+automation_ssd_mount_options: "defaults,noatime,errors=remount-ro,nofail,x-systemd.device-timeout=10s"
 automation_ssd_journald_enabled: true
 
 # This local backup is replicated by Syncthing, while restic provides the off-site copy.

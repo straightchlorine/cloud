@@ -43,3 +43,7 @@ steps:
       - >-
         find . -name "*.sh" -not -path "./.git/*" -not -path "./collections/*" -not -path "./.venv/*"
         -print0 | xargs -0 shellcheck
+      # Extensionless scripts are found by their shebang.
+      - >-
+        find roles/*/files scripts -type f -not -name "*.sh" -print0
+        | xargs -0 grep -lE '^#!.*\b(ba|da|k)?sh\b' | xargs -r shellcheck

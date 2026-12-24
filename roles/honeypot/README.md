@@ -50,7 +50,13 @@ open session or the provider console, then use the unmodified inventory.
 
 ## Restore
 
+The backup script uploads only a dump it has verified (gzip integrity, pg_dumpall completion marker, remote size
+equal to the local file), so a truncated object should not exist; the token cannot delete one if it does. Never take
+"the newest key" blindly: walk the keys newest first and use the first that passes
+`age --decrypt ... | gunzip | tail -n 5 | grep -q 'cluster dump complete'`.
+
 ```sh
+rclone lsf r2:<bucket>/honeywatch/ | sort -r | head
 rclone copy r2:<bucket>/honeywatch/honeywatch-<ts>.sql.gz.age /tmp/
 age --decrypt --identity backup.age.key /tmp/honeywatch-<ts>.sql.gz.age \
   | gunzip \

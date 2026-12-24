@@ -260,8 +260,7 @@ installs the pinned binary at `/usr/local/bin/restic`, the engine script and uni
 and job files, probes the repository (it stops with the public key to authorize, or the restic error), arms
 `restic-job@station.timer` and the freshness timer, then retires the legacy install
 (`backup-<legacy_name>.*` units, `/opt/backup` unless it is the connection user's home, and
-`/etc/sudoers.d/backup-user`, whose general grant moves to `/etc/sudoers.d/ansible-backup` first; the removal
-is undone if `backup` can no longer run `sudo -n`).
+`/etc/sudoers.d/backup-user`; the removal is undone if `backup` can no longer run `sudo -n`).
 
 First-run notes for `station`:
 

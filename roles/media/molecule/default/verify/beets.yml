@@ -20,6 +20,9 @@
       - beets.lastgenre.force
       - beets.fetchart.auto
       - beets.fetchart.maxwidth == 1200
+      # a CD's own cover first, and only a file named like one
+      - beets.fetchart.sources == ['filesystem', 'coverart', 'itunes']
+      - beets.fetchart.cautious
       - beets.embedart.auto
     fail_msg: "beets config wrong: {{ beets }}"
 
@@ -30,6 +33,8 @@
       - not adopt['import']['move']
       - not adopt['import']['copy']
       - not adopt['import']['write']
+      # register_new passes only files with no row; skip would leave same-titled and untagged files rowless
+      - adopt['import']['duplicate_action'] == 'keep'
     fail_msg: "adopt.yaml would modify the library: {{ adopt }}"
 
 - name: Assert the album overlay accepts partial releases

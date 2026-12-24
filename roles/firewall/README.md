@@ -22,6 +22,7 @@ SSH to the world or re-open it after it was restricted.
 | `firewall_common_ports` | Ports a whole **group** opens (`group_vars/services.yml`), entries `{port, proto?, comment?}` |
 | `firewall_ports` | Ports this **host** opens, as plain port numbers |
 | `firewall_rules` | Advanced rules: `{rule?, port?, proto?, src?, dest?, comment?}` |
+| `firewall_docker_user_filter` | Also enforce the `src` of `firewall_rules` entries (tcp/udp, IPv4) on Docker-published ports on the primary interface. Appends a marked `DOCKER-USER` block to `/etc/ufw/after.rules` and reloads ufw on change. Docker hosts only; turning it off leaves the block until its marked lines are deleted by hand |
 | `firewall_reset` | `ufw reset` before applying. Test-only, never set in production inventory |
 
 ## Rule order (why the file reads the way it does)
@@ -31,7 +32,11 @@ SSH to the world or re-open it after it was restricted.
    while SSH is still open, instead of locking the operator out.
 3. Delete the open rule in both forms: UFW keeps `22` (any protocol) and `22/tcp` as separate rules.
 4. `firewall_common_ports`, then `firewall_ports`, then `firewall_rules`.
-5. Enable UFW.
+5. With `firewall_docker_user_filter`: the `DOCKER-USER` block. Docker DNATs published ports through FORWARD, past
+   ufw's INPUT rules, so the block returns established traffic, returns the listed source per port and drops every
+   other new connection to that port (matched on the conntrack original destination port) arriving on the primary
+   interface. Container egress, container-to-container traffic and ports without a `src` rule are untouched.
+6. Enable UFW, then reload it when the block changed.
 
 UFW is first-match, so a broad rule added earlier shadows a narrower one added later. That is why
 `validate.yml` refuses `22` in `firewall_common_ports` or `firewall_ports` while `firewall_ssh_sources` is set:

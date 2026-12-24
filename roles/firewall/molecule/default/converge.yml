@@ -72,3 +72,18 @@
         firewall_ports: [8080]
         firewall_rules:
           - { port: 5000, proto: tcp, src: 192.0.2.0/24, comment: Molecule rule }
+
+    # Docker is absent in the container, so only the rendered after.rules block is checked (see verify.yml).
+    - name: Apply the DOCKER-USER block for source-restricted ports
+      ansible.builtin.include_role:
+        name: firewall
+      vars:
+        firewall_docker_user_filter: true
+        firewall_ssh_sources:
+          - 192.0.2.0/24
+        firewall_common_ports:
+          - { port: 9100, comment: Node Exporter }
+        firewall_ports: [8080]
+        firewall_rules:
+          - { port: 5000, proto: tcp, src: 192.0.2.0/24, comment: Molecule rule }
+          - { port: 5000, proto: tcp, src: 198.51.100.7, comment: Second source }

@@ -27,6 +27,7 @@
       - { name: "Media nightly sync", user: "{{ ansible_user }}" }
       - { name: "Media weekly apply", user: "{{ ansible_user }}" }
       - { name: "Media weekly retag", user: "{{ ansible_user }}" }
+      - { name: "Media housekeeping", user: "{{ ansible_user }}" }
       - { name: "Media Syncthing local backup", user: root }
       - { name: "Weekly yt-dlp updates", user: root }
 
@@ -49,6 +50,7 @@
       - /usr/local/bin/media-sync
       - /usr/local/bin/media-import
       - /usr/local/bin/media-status
+      - /usr/local/bin/pick
       # `media-sync --albums` covers this command.
       # It is still removed so that a host deployed earlier cannot keep a symlink to an unmanaged script.
       - /usr/local/bin/media-import-album
@@ -58,5 +60,6 @@
       - /usr/local/bin/yt-dlp-update
       - /usr/local/bin/media-syncthing-backup
       - /var/log/media-syncthing-backup.log
+      - /etc/logrotate.d/media
       - /etc/systemd/system/stack.service
       - "{{ media_home }}"

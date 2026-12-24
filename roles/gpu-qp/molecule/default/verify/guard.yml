@@ -17,7 +17,7 @@
       failed_when: false
       changed_when: false
 
-    - name: Run build, matrix --list, build --help and build --bogus under the lock
+    - name: Run build, matrix --list, build --help, info, log and build --bogus under the lock
       ansible.builtin.command: "/usr/local/bin/gpu-qp {{ item.args }}"
       environment: "{{ item.env }}"
       register: gpu_qp_locked
@@ -28,6 +28,12 @@
         - {args: build, env: {}}
         - {args: matrix --list, env: {}}
         - {args: build --help, env: {}}
+        - {args: test, env: {}}
+        - {args: build --detach, env: {}}
+        - {args: wait build, env: {}}
+        - {args: gate, env: {}}
+        - {args: info, env: {}}
+        - {args: log build, env: {}}
         - {args: build --bogus, env: {GPU_QP_IGNORE_RUN: "1"}}
       loop_control:
         label: "{{ item.args }}"
@@ -39,8 +45,23 @@
         that:
           - locked['build'].rc == 1
           - locked['build'].stderr is search('in progress [(]unknown run[)]')
+          - locked['build'].stderr is search('(?m)^ +look:')
+          - locked['build'].stderr is search('(?m)^ +override:[ ]GPU_QP_IGNORE_RUN=1 gpu-qp build')
           - locked['matrix --list'].rc == 0
           - locked['build --help'].rc == 0
+          # The pipeline test commands refuse like build.
+          - locked['test'].rc == 1
+          - locked['test'].stderr is search('in progress [(]unknown run[)]')
+          - locked['gate'].rc == 1
+          - locked['build --detach'].rc == 1
+          - locked['build --detach'].stderr is search('in progress')
+          - locked['wait build'].rc == 2
+          - "'in progress' not in locked['wait build'].stderr"
+          # info and log only read, so a campaign does not refuse them.
+          - locked['info'].rc == 0
+          - locked['info'].stdout is search('(?m)^campaign:[ ]lock held by unknown run')
+          - locked['log build'].rc != 0
+          - "'in progress' not in locked['log build'].stderr"
           - locked['build --bogus'].rc == 2
           - locked['build --bogus'].stderr is search('unknown run')
         fail_msg: "dispatcher guard wrong:\n{{ gpu_qp_locked.results }}"

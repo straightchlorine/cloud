@@ -54,7 +54,11 @@ while [ $# -gt 0 ]; do
     --iceberg) WANT+=(iceberg); case "${1:-}" in ""|-*) ;; *) ICEBERG_TOPICS+=("$1"); shift ;; esac ;;
     --no-color) NO_COLOR_SET=1 ;;
     -h|--help) usage; exit 0 ;;
-    -*) echo "gpu-qp status: unknown option: $a" >&2; exit 2 ;;
+    -*)
+      hint=$(bash "$HERE/cli.sh" _closest "$a" --run --host --proc --phases --pipe --airflow --monitor --extract --errors --eta --iceberg --batch --all --no-color)
+      echo "gpu-qp status: unknown option: $a${hint:+ (did you mean $hint?)}" >&2
+      echo "options: gpu-qp status -h (sections), full text: gpu-qp help status" >&2
+      exit 2 ;;
     *) PHASES+=("$a") ;;
   esac
 done
@@ -262,7 +266,9 @@ if want pipe && docker_up; then
       kv endpoint "$s3_endpoint  (external, key ${s3_key:0:10}...)"
       printf '  %sbuckets%s\n' "$D" "$R"
       for b in raw-results features warehouse mlflow-artifacts; do
-        n=$(curl -s -m 2 --aws-sigv4 "aws:amz:${s3_region:-garage}:s3" --user "$s3_key:$s3_secret" \
+        # The secret goes through stdin (curl -K -), never argv, which every uid can read in /proc.
+        n=$(printf 'user = "%s:%s"\n' "$s3_key" "$s3_secret" \
+          | curl -s -m 2 -K - --aws-sigv4 "aws:amz:${s3_region:-garage}:s3" \
           "$s3_endpoint/$b?list-type=2" | grep -o '<KeyCount>[0-9]*' | cut -c11-)
         printf '    %-18s objects: %s\n' "$b" "${n:-?}"
       done

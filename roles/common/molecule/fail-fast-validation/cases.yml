@@ -12,6 +12,14 @@ molecule_cases:
     expect: "[common] Required fail-fast-test variable 'molecule_probe' is not defined or empty"
     required_variables: [molecule_probe]
     probe: ""
+  - id: empty-list-variable
+    expect: "[common] Required fail-fast-test variable 'molecule_probe' is not defined or empty"
+    required_variables: [molecule_probe]
+    probe: []
+  - id: empty-mapping-variable
+    expect: "[common] Required fail-fast-test variable 'molecule_probe' is not defined or empty"
+    required_variables: [molecule_probe]
+    probe: {}
   - id: vault-placeholder
     expect: "[common] Vault variable 'molecule_probe' contains placeholder value."
     vault_placeholders: [{var: molecule_probe, value: changeme}]

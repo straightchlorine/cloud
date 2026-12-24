@@ -58,7 +58,7 @@ Others:
 | Variable | Meaning |
 |---|---|
 | `dns_pihole_interface` | Interface Pi-hole binds; must exist on the host (default `primary_interface`) |
-| `dns_pihole_version`, `dns_pihole_git_repo` | Tag and source of the installer script (the installer fetches the current Pi-hole itself) |
+| `dns_pihole_version`, `dns_pihole_commit`, `dns_pihole_git_repo` | Tag, the commit it must resolve to, and source of the installer script (the installer fetches the current Pi-hole itself) |
 | `dns_pihole_force_reinstall` | Wipe `/etc/pihole` and reinstall an installed host |
 | `dns_auto_updates_enabled`, `dns_auto_update_day`, `dns_auto_update_time` | Weekly `pihole -up` and `pihole -g` cron (`dns`: Monday 2:00) |
 | `dns_backup_enabled`, `dns_backup_retention`, `dns_backup_schedule_hour/minute` | Nightly local snapshot (below) |

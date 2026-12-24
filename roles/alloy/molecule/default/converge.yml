@@ -1,0 +1,10 @@
+---
+- name: Converge alloy default
+  hosts: all
+  become: true
+  vars_files:
+    - ../shared/vars.yml
+  tasks:
+    - name: Run the alloy role
+      ansible.builtin.include_role:
+        name: alloy

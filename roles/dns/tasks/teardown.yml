@@ -263,7 +263,6 @@
 # A teardown that leaves pihole running would poison the next test run.
 - name: Remove the DNS artifacts and verify they are gone
   # The list covers the pihole binary and FTL unit so an interrupted `pihole uninstall` leaves no dangling service.
-  # It covers /tmp/pi-hole-repo for runs killed before the deploy cleanup.
   # It also covers the notification helpers and the ntfy API key directory, so no secret survives.
   ansible.builtin.include_role:
     name: common
@@ -288,7 +287,6 @@
       - /opt/pihole
       - /etc/pihole.backup
       - /etc/systemd/system/pihole-FTL.service
-      - /tmp/pi-hole-repo
 
 - name: Reload systemd after removing the Pi-hole service unit
   ansible.builtin.systemd:

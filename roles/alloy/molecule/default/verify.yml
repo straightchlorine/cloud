@@ -1,0 +1,49 @@
+---
+- name: Verify alloy default
+  hosts: all
+  become: true
+  vars_files:
+    - ../shared/vars.yml
+  tasks:
+    - name: Assert the deployed files
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_paths.yml"
+      vars:
+        molecule_paths:
+          - {path: /etc/sysconfig/alloy, state: file, mode: '0644', owner: root, group: alloy}
+          - {path: /etc/alloy/config.alloy, state: file, mode: '0644', owner: root, group: alloy}
+
+    - name: Read the deployed files
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: [/etc/sysconfig/alloy, /etc/alloy/config.alloy]
+      register: molecule_files
+
+    - name: Assert the environment file and the metrics and textfile wiring
+      ansible.builtin.assert:
+        that:
+          - "'CONFIG_FILE=/etc/alloy/config.alloy' in molecule_files.results[0].content | b64decode"
+          - "'127.0.0.1:12345' in molecule_files.results[0].content | b64decode"
+          - "'http://127.0.0.1:30310/loki/api/v1/push' in molecule_files.results[1].content | b64decode"
+          - "'http://127.0.0.1:30090/api/v1/write' in molecule_files.results[1].content | b64decode"
+          - "alloy_textfile_directory in molecule_files.results[1].content | b64decode"
+        quiet: true
+
+    - name: Read the alloy user's groups
+      ansible.builtin.command: id -nG alloy
+      register: molecule_groups
+      changed_when: false
+
+    - name: Assert journal access
+      ansible.builtin.assert:
+        that: "'systemd-journal' in molecule_groups.stdout.split()"
+        quiet: true
+
+    - name: Gather service state
+      ansible.builtin.service_facts:
+
+    - name: Assert alloy is enabled and running
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['alloy.service'].state == 'running'
+          - ansible_facts.services['alloy.service'].status == 'enabled'
+        quiet: true

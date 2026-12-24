@@ -1,0 +1,40 @@
+---
+- name: Prepare alloy default
+  hosts: all
+  become: true
+  vars_files:
+    - ../shared/vars.yml
+  tasks:
+    - name: Install the sink stub
+      # Answers 200 to every request, standing in for the fleet Loki and Prometheus the role health-checks.
+      ansible.builtin.copy:
+        dest: /usr/local/bin/sink-stub.py
+        mode: '0755'
+        content: |
+          import http.server, socketserver, threading
+
+          class H(http.server.BaseHTTPRequestHandler):
+              def _ok(self):
+                  self.send_response(200)
+                  self.send_header("Content-Length", "0")
+                  self.end_headers()
+              do_GET = do_POST = _ok
+              def log_message(self, *a):
+                  pass
+
+          socketserver.ThreadingTCPServer.allow_reuse_address = True
+          for port in (30310, 30090):
+              threading.Thread(target=socketserver.ThreadingTCPServer(("127.0.0.1", port), H).serve_forever,
+                               daemon=True).start()
+          threading.Event().wait()
+
+    - name: Run the sink stub
+      ansible.builtin.command: systemd-run --unit=sink-stub /usr/bin/python3 /usr/local/bin/sink-stub.py
+      args:
+        creates: /run/systemd/transient/sink-stub.service
+
+    - name: Create the textfile directory
+      ansible.builtin.file:
+        path: "{{ alloy_textfile_directory }}"
+        state: directory
+        mode: '0755'

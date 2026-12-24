@@ -13,6 +13,11 @@ firewall_ports: []
 
 firewall_rules: []
 
+# Docker publishes ports through FORWARD, past ufw's INPUT rules. When on, every firewall_rules entry with a src
+# and a port is also enforced for Docker-published ports on the primary interface, through a DOCKER-USER block
+# in /etc/ufw/after.rules. Enable only on hosts that run Docker. IPv4 only.
+firewall_docker_user_filter: false
+
 # Empty keeps SSH open to every address. A list of addresses or CIDRs allows SSH from those only and removes the
 # open rule once they are in place.
 firewall_ssh_sources: []

@@ -164,13 +164,13 @@
       ansible.builtin.assert:
         that:
           # compose-env.j2 double-quotes every value so a mid-value '#' cannot truncate it in Compose's parser.
-          - "'VAULTWARDEN_ADMIN_TOKEN=\"' ~ vault_vaultwarden_admin_token ~ '\"' in files.env"
-          - "'FIREFLY_DB_PASSWORD=\"' ~ vault_firefly_db_password ~ '\"' in files.env"
-          - "'WATCHTOWER_API_TOKEN=\"' ~ vault_watchtower_api_token ~ '\"' in files.env"
-          - "'FIREFLY_APP_KEY=\"' ~ vault_firefly_app_key ~ '\"' in files.env"
-          - "'FIREFLY_STATIC_CRON_TOKEN=\"' ~ vault_firefly_static_cron_token ~ '\"' in files.env"
-          - "'FRESHRSS_ADMIN_PASSWORD=\"' ~ vault_freshrss_admin_password ~ '\"' in files.env"
-          - "'FRESHRSS_API_PASSWORD=\"' ~ vault_freshrss_api_password ~ '\"' in files.env"
+          - '"VAULTWARDEN_ADMIN_TOKEN=''" ~ vault_vaultwarden_admin_token ~ "''" in files.env'
+          - '"FIREFLY_DB_PASSWORD=''" ~ vault_firefly_db_password ~ "''" in files.env'
+          - '"WATCHTOWER_API_TOKEN=''" ~ vault_watchtower_api_token ~ "''" in files.env'
+          - '"FIREFLY_APP_KEY=''" ~ vault_firefly_app_key ~ "''" in files.env'
+          - '"FIREFLY_STATIC_CRON_TOKEN=''" ~ vault_firefly_static_cron_token ~ "''" in files.env'
+          - '"FRESHRSS_ADMIN_PASSWORD=''" ~ vault_freshrss_admin_password ~ "''" in files.env'
+          - '"FRESHRSS_API_PASSWORD=''" ~ vault_freshrss_api_password ~ "''" in files.env'
         fail_msg: ".env is missing a secret: {{ files.env }}"
         quiet: true
 

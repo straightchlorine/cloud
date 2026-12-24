@@ -4,6 +4,15 @@
 - name: Decide whether Pi-hole needs (re)installing
   ansible.builtin.include_tasks: needs_install.yml
 
+- name: Create a private working directory for the installer clone
+  # Outside the block so the rescue always has the path to remove.
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: pi-hole-repo.
+  register: dns_pihole_repo_dir
+  become: true
+  when: dns_pihole_needs_install
+
 - name: Deploy Pi-hole with rollback on failure
   when: dns_pihole_needs_install
   block:
@@ -13,13 +22,19 @@
       register: dns_pihole_existing
       become: true
 
+    - name: Drop a stale rollback snapshot from an earlier run
+      # Otherwise the rescue block would restore that old snapshot, not the current configuration.
+      ansible.builtin.file:
+        path: /etc/pihole.backup
+        state: absent
+      become: true
+
     - name: Preserve existing Pi-hole configuration for rollback
       # cp -a, not the copy module: pihole-FTL runs as the pihole user, so the
       # snapshot has to keep ownership, modes and timestamps or the rescue
       # block restores a directory FTL cannot write.
       ansible.builtin.command: cp -a /etc/pihole /etc/pihole.backup
-      args:
-        creates: /etc/pihole.backup
+      changed_when: true
       become: true
       when: dns_pihole_existing.stat.exists
 
@@ -36,11 +51,20 @@
     - name: Clone Pi-hole repository for secure installation
       ansible.builtin.git:
         repo: "{{ dns_pihole_git_repo }}"
-        dest: /tmp/pi-hole-repo
+        dest: "{{ dns_pihole_repo_dir.path }}"
         version: "{{ dns_pihole_version }}"
         depth: 1
         force: true
       become: true
+      register: dns_pihole_clone
+
+    - name: Verify the cloned installer is the pinned commit
+      # A tag can be moved upstream; the commit cannot.
+      ansible.builtin.assert:
+        that: dns_pihole_clone.after == dns_pihole_commit
+        fail_msg: >-
+          Pi-hole {{ dns_pihole_version }} resolved to {{ dns_pihole_clone.after }},
+          expected {{ dns_pihole_commit }}
 
     - name: Create Pi-hole configuration directory
       ansible.builtin.file:
@@ -63,7 +87,7 @@
 
     - name: Install Pi-hole using verified repository
       ansible.builtin.shell: |
-        cd "/tmp/pi-hole-repo/automated install/"
+        cd "{{ dns_pihole_repo_dir.path }}/automated install/"
         bash basic-install.sh --unattended
       become: true
       args:
@@ -93,7 +117,7 @@
         path: "{{ item }}"
         state: absent
       loop:
-        - /tmp/pi-hole-repo
+        - "{{ dns_pihole_repo_dir.path }}"
         - /etc/pihole.backup
       become: true
 
@@ -130,7 +154,7 @@
 
     - name: Clean up Pi-hole repository after failed deployment
       ansible.builtin.file:
-        path: /tmp/pi-hole-repo
+        path: "{{ dns_pihole_repo_dir.path }}"
         state: absent
       become: true
       # Rollback: a cleanup failure must not mask the original error.

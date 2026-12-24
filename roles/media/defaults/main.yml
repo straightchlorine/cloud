@@ -22,6 +22,8 @@ media_navidrome_backup_count: 7
 # Deno is the JavaScript runtime yt-dlp needs for YouTube's challenges.
 media_ytdlp_version: "2026.08.19"
 media_deno_version: "2.9.7"
+# Fingerprint of the yt-dlp release signing key; the key is fetched from the same origin as the checksums it signs.
+media_ytdlp_key_fingerprint: "AC0CBBE6848D6A873464AF4E57CF65933B5A7581"
 media_youtube_enabled: false
 
 # Beets query excluded from `media-sync --backfill`, for example audiobooks.
@@ -40,6 +42,11 @@ media_musicbrainz_url: "https://musicbrainz.org"
 # The state directory is a variable only so tests/engine-test.sh can point it at a scratch directory.
 media_apply_max_files: 200
 media_apply_backup_max_age_hours: 36
+# Housekeeping: logs under <library>/logs rotate weekly. Database copies beets leaves at each schema
+# migration (library.db-before-*) and hand-made library.db-* copies go after the age below; the
+# --apply checkpoints are kept to the newest three by media-sync itself.
+media_log_rotation_weeks: 8
+media_db_backup_max_age_days: 30
 media_restic_service_name: "media"
 media_restic_state_dir: "/var/lib/restic"
 # The off-site job handed to roles/restic, with its repository and password set in host_vars.
@@ -79,7 +86,7 @@ media_library_directories:
 
 media_ssd_format: false  # DESTRUCTIVE if true - wipes the detected drive
 media_ssd_filesystem: "ext4"
-media_ssd_mount_options: "defaults,noatime,errors=remount-ro"
+media_ssd_mount_options: "defaults,noatime,errors=remount-ro,nofail,x-systemd.device-timeout=10s"
 media_ssd_journald_enabled: true
 
 # This is the secondary local backup, shared through Syncthing, and restic is the primary off-site backup.

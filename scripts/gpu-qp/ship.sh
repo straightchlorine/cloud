@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/gpu-qp/ship.sh [--build] [HOST|-]
+# bash scripts/gpu-qp/ship.sh [--check] [--build] [HOST|-]      (run in the quantum-pipeline repo root)
 #
 # Workstation side of `gpu-qp sync`: packs the current checkout (base commit + every change in
 # the working tree, untracked files included, binaries included) into one bundle and pipes it
@@ -7,17 +7,27 @@
 # for `ssh gpu 'gpu-qp sync' < bundle` or for keeping a copy next to a run's evidence.
 #
 # The base commit only has to exist on the workstation: the host's origin is this repository,
-# so unpushed commits are reachable. Run from the repository root.
+# so unpushed commits are reachable. It is one local command that runs the ssh itself, so the
+# workstation shell hook that only lets commands starting with `ssh gpu` through never sees it.
 #
-# --build   ask the host to rebuild the GPU image right after applying (gpu-qp build)
+# --check   dry run: the host says whether the bundle would apply (gpu-qp sync --check); nothing changes
+# --build   rebuild the GPU image right after applying and wait for it (gpu-qp build, 1 to 40 min: a tool
+#           call is cut off at 2 min). For anything but a warm rebuild ship without it, then on the host:
+#           gpu-qp build --detach ; gpu-qp wait build
+# Success prints "[OK] synced ..." and the next step (gpu-qp check). Exit: 0 done, 1 the host refused
+# (e.g. a benchmark run holds it), 2 wrong usage.
 set -euo pipefail
 
 build=""
+check=""
 host="gpu"
 for arg in "$@"; do
   case "$arg" in
     --build) build="--build" ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --check) check="--check" ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -) host="-" ;;
+    -*) echo "gpu-qp-ship: unknown option $arg (see --help)" >&2; exit 2 ;;
     *) host="$arg" ;;
   esac
 done
@@ -49,6 +59,8 @@ echo "gpu-qp-ship: ${branch}@${base:0:7} + ${files} changed file(s) (${digest})"
 # The remote command is a literal, so nothing expands on either side by accident.
 if [ "$host" = "-" ]; then
   bundle
+elif [ -n "$check" ]; then
+  bundle | ssh "$host" 'gpu-qp sync --check'
 elif [ -n "$build" ]; then
   bundle | ssh "$host" 'gpu-qp sync --build'
 else

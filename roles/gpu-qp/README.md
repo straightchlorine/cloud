@@ -1,5 +1,42 @@
 # gpu-qp Role
 
+## Driving gpu-qp
+
+Read this first; do not learn the tool from `templates/gpu-qp.sh.j2`. `ssh gpu 'gpu-qp help'` prints the short
+index and the common command sequences; `gpu-qp help COMMAND` (or `COMMAND -h`) prints one command in full: what it
+changes, what it refuses and why, where its output goes, how long it takes, its exit codes and the next step.
+
+- **Where things are** (`~/gpu-qp/`): `src/quantum-pipeline` the checkout (origin is the workstation repo), `bench/`
+  campaign run trees and the lock, `gen/` outputs of `run`, `bench`, `matrix` and `py`, `logs/` build, scan, test and
+  gate logs, `data/` the rendered molecules, `work/` and `dev-env/` scratch of `test` and `gate`. Helpers:
+  `/usr/local/lib/gpu-qp`. The ML stack and the benchmark are `ml-*` containers; the GPU image is `quantum-pipeline:gpu`.
+- **Safe at any time, change nothing:** `help`, `info`, `log`, `status`, `runs`, `fetch`, `fingerprint`, `side check`,
+  `start --check`, `resume --dry-run`, `matrix --list`, `sync --check` (it fetches origin).
+- **Refused while a campaign holds the lock** (they would disturb its timings or its code and image):
+  `pull patch sync build check run bench matrix scan test gate py`. The message names the run, since when, how to look
+  and how to override (`GPU_QP_IGNORE_RUN=1`; never for `pull patch sync build`).
+- **Rewrites or destroys state:** `pull --reset`, `patch --reset` and `sync` discard uncommitted edits in the checkout;
+  `build` replaces the image `quantum-pipeline:gpu`; `start`, `stop`, `resume` and `close` act on campaign data,
+  `stop --now` kills the cell in flight and `close` is final; `test`/`gate` only add the dev image and scratch.
+- **Shipping a tree from the workstation:** in the quantum-pipeline repo, `bash ~/code/cloud/scripts/gpu-qp/ship.sh
+  [--check] [--build]` sends base commit plus every uncommitted change (`gpu-qp sync` on the host); then `gpu-qp check`,
+  `gpu-qp run ...`, `gpu-qp gate`. `scripts/gpu-qp/collect.sh` copies run directories back.
+- **One command per call.** The workstation shell hook lets a command through only when it starts with `ssh gpu '...'`
+  and contains no second `ssh` word, heredocs included; so chain on the host inside the quotes, send files over stdin
+  (`ssh gpu 'gpu-qp py -' < script.py`), write helper files with an editor tool, and start long jobs detached
+  (`gpu-qp build --detach`, then `gpu-qp wait build`, again while it exits 3; also `matrix`, `test`, `gate`) because a
+  tool call is cut off at 2 min. Never poll with `pgrep` or `sleep` loops: `wait` is the poll, and `info` lists the jobs.
+- **Leftover containers.** Killing a docker client (a timeout, ^C, a lost connection) does not stop its container: it
+  keeps running and slows everything else, so timings and the matrix go wrong. Every container the tool starts has a
+  name (`gpu-qp-case-*`, `-run-`, `-bench-`, `-py-`, `-check-`, `-dev-`, `-scan-`) and is stopped by its own command when
+  that ends abnormally. `gpu-qp info` shows any that still run (with their age); `gpu-qp reap` stops them and the
+  detached jobs; `gpu-qp matrix` refuses to start while some run (`--force` overrides). Check `info` before timing anything.
+- **Exit codes:** 0 done; 1 it ran and failed, or the host state refuses it (lock held, no checkout, no image);
+  2 wrong usage (the message names the closest valid command or option); `wait` adds 3 for a job still running.
+  `run` and `bench` return the program's own code.
+
+## What the role installs
+
 Prepares a GPU host (bare metal or cloud VM) to run the
 [quantum-pipeline](https://github.com/straightchlorine/quantum-pipeline) VQE solver on NVIDIA GPUs. Software only:
 Docker, NVIDIA driver (optional), container toolkit, a locally compiled GPU image and a compose stack. No provider
@@ -28,6 +65,7 @@ Ampere, `8.9` Ada).
 | `gpu_qp_smoke_test_*` | post-deploy GPU run |
 | `gpu_qp_bench_min_free_gb`, `gpu_qp_side_margin_gb` | disk floor for benchmark runs / side checkouts |
 | `gpu_qp_protected_images` | images a side checkout may not rebuild |
+| `gpu_qp_dev_image`, `gpu_qp_dev_python_base`, `gpu_qp_dev_pdm_version`, `gpu_qp_test_jobs` | dev image of `gpu-qp test` and `gate`: tag, Python base, pdm version, default workers and cores |
 | `gpu_qp_teardown_keep_image`, `gpu_qp_teardown_discard_bench` | teardown opt-ins |
 
 Aer version and the CUDA toolkit (digest-pinned `FROM`) come from `Dockerfile.gpu`, never from the role.
@@ -39,29 +77,91 @@ while `nvidia-smi` works). `Dockerfile.gpu` therefore compiles on a CUDA image b
 
 ## Host tool
 
-`/usr/local/bin/gpu-qp` (helpers in `/usr/local/lib/gpu-qp`); `gpu-qp help` or `-h` per command shows options.
+`/usr/local/bin/gpu-qp` (helpers in `/usr/local/lib/gpu-qp`). `gpu-qp help` is the index, `gpu-qp help COMMAND` or
+`COMMAND -h` the full text of one command; an unknown command or option exits 2 naming the closest valid one.
 
 | Command | Does |
 |---|---|
 | `pull [--reset] [BRANCH]` | fast-forward the source checkout (switching branch first); `--reset` hard-resets to origin |
 | `patch [--reset]` | apply a unified diff from stdin (`git apply --index`); build revision becomes `<sha>+patched-<hash>`; while patched, `pull` needs `--reset` |
-| `build [--force]` | build the image with `CUDA_ARCH`; skipped while the build fingerprint (args + source revision) matches; log in `logs/build-<UTC>.log` |
+| `sync [--check] [--build]` | make the checkout the workstation tree: a bundle from `scripts/gpu-qp/ship.sh` on stdin (base commit + diff incl. untracked and binary files); `--check` verifies only |
+| `info` | one screen: host, GPUs, checkout (branch, patch, uncommitted files), image and whether it matches the checkout, dev environment, campaign, newest build log and run directory; read-only, allowed during a campaign |
+| `log [build\|test\|gate\|env\|run\|bench\|matrix] [-n LINES]` | tail of the newest log of that kind with its age and whether it is still running; read-only |
+| `reap` | stop the detached jobs and every container this tool started (`gpu-qp-case-*` ... by name; never campaign `ml-*` containers or the exporter); the safety net for a killed client |
+| `wait build\|matrix\|test\|gate [--for SECONDS]` | the progress of the last `--detach` job of that kind in one line (`running since ..., last log line ...` / `finished ok in ...` / `FAILED (exit N)`); waits up to 100 s; exit 0 finished ok, 1 failed or died, 3 still running, 2 none on record; records in `~/gpu-qp/jobs/<kind>.{out,pid,start,rc}` |
+| `test [--image] [--jobs N] [--rebuild-env] [--detach] [-- PYTEST-ARGS...]` | the project's pytest suite on a copy of the synced checkout in the dev image (below); `--image` runs it on the built GPU image's Python and libraries instead; full log `logs/test-<UTC>.log` |
+| `gate [--detach]` | ruff check, ruff format --check, mypy on `quantum_pipeline/`, the default tests and `mkdocs build --strict`, one summary line per step; full log `logs/gate-<UTC>.log`; exit 1 names the first failing step |
+| `py [--gpu] [FILE\|-]` | run a Python script (file on the host or stdin) in the built image with the checkout's package first on the path; files written to `/out` stay in `gen/py-<UTC>/` |
+| `build [--force] [--detach]` | build the image with `CUDA_ARCH`; skipped while the build fingerprint (args + source revision) matches; log in `logs/build-<UTC>.log` |
 | `check` | proves the image runs on the GPU (Bell circuit with `device="GPU"`, no CPU fallback; `ldd` over Aer) |
 | `run [--cpu] [OPTION]...` | one simulation, GPU by default; options override the role's defaults by name; output in `gen/<UTC>/` (`run.log`, `run.json`, report) |
 | `bench [ARG]...` | the fast-path script from the checkout (not a benchmark run), default output `gen/<UTC>/bench.json` |
-| `matrix [--group NAME]... [--only ID]... [--list]` | the 143-case validation matrix (`files/matrix-cases.tsv`), 600 s per case; verdicts pass / fail / env (known host limit) / info; writes `gen/matrix-<UTC>/summary.tsv`; exits 1 on any fail; all groups take ~2 h |
+| `matrix [--group NAME]... [--only ID]... [--list] [--force] [--detach]` | the validation matrix (`files/matrix-cases.tsv`; `--list` prints every case and the count), 600 s per case; verdicts pass / fail / env (host limit) / info; writes `gen/matrix-<UTC>/summary.tsv` and one log and work dir per case; exits 1 on any fail; all groups take hours (detach it); refuses to start while leftover containers run (`--force`); `GPU_QP_CASE_TIMEOUT=SECONDS` replaces the 600 s case limit (to test the timeout path); see "Matrix case file" below |
 | `scan [--all] [IMAGE]` | Trivy scan (`gpu_qp_trivy_image`) filtered as CI uploads (HIGH/CRITICAL with a fix, minus `.trivyignore`); JSON in `logs/scan-<UTC>.json` |
 
 ```bash
-gpu-qp pull fix/gpu-build && gpu-qp build && gpu-qp check   # test a branch
+ssh gpu 'gpu-qp pull fix/gpu-build && gpu-qp build && gpu-qp check'   # test a pushed branch
 ssh gpu 'gpu-qp matrix --group opt-fast'
-# uncommitted workstation work (the host cannot reach the workstation)
-(git diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 -n1 git diff --no-index /dev/null) | ssh gpu 'gpu-qp patch --reset'
+# uncommitted workstation work, from the quantum-pipeline repo root (the host cannot reach the workstation's files)
+bash ~/code/cloud/scripts/gpu-qp/ship.sh --check        # dry run; then without --check, then:
+ssh gpu 'gpu-qp check'
+ssh gpu 'gpu-qp gate --detach'          # the project's gate, about 10 min
+ssh gpu 'gpu-qp wait gate'              # again while it exits 3; then: gpu-qp log gate -n 20
 ./scripts/gpu-qp/collect.sh gpu-station [DEST]              # runs -> ~/gpu-qp-results/gpu-station
 ```
 
 The deploy clones the source once; afterwards `gpu-qp pull` owns the checkout, so a re-deploy never resets a pulled
 branch.
+
+### Matrix case file (`files/matrix-cases.tsv`)
+
+One row per case, tab separated, installed as `~/gpu-qp/matrix-cases.tsv`. The case count is the file's, never a number
+in a document: `gpu-qp matrix --list` ends on it and `gpu-qp help matrix` prints it. Columns: `id group molecule args
+expect_exit expect_substr est_s note`, then four optional ones (a row may stop after any column, so eight-column rows stay
+valid, and the header need not name them): `expect_file`, `expect_file_grep`, `needs`, `expect_energy`.
+
+- **Run:** `molecule` is H2, LiH (the stack's `molecules.json`), BeH2, NH3 (the checkout's
+  `data/molecules.thesis.json`, seen at `/thesis/` in the container, only for those cases), ALL or NONE. Each
+  case is one container run with a 600 s limit in `gen/matrix-<UTC>/<id>/` (its `gen/` and `run_configs/`) and
+  the combined output in `<id>.log`.
+- **Verdict:** `pass` when every expectation set holds, `fail` otherwise, `env` for a host limit (`IBM Quantum
+  connection failed`, `Invalid combination of simulation method and device`, `KafkaProducerError`, no
+  `pdftotext`, a needed case that did not pass), `info` when the row has no expectation. `expect_substr` with a
+  leading `!` must be absent. If the host cannot create the container at all the matrix stops after the first
+  case instead of failing all of them alike.
+- **`expect_file`:** a glob relative to the case's work dir (`gen/x` is `x` there, `run_configs/x` stays); fails
+  when nothing matches. `expect_file_grep`: a fixed string that must occur in a matched file, `!` in front for
+  absent; a PDF is read with `pdftotext` (package `poppler-utils`, installed by the role's packages task; a host
+  without it reports `env`).
+- **`needs`:** the id of an earlier case, run first (also under `--only`); its `run_configs/*.json` is copied
+  into this case and `@CFG@` in `args` becomes that file's path in the container, so a `--dump` then a `--load`
+  is two rows. A needed case that did not pass gives this one `env`.
+- **`expect_energy`:** `VALUE+-TOL` against the last `Best energy: X Ha` line of the log, which is the
+  electronic energy (about -1.852 Ha for H2 at STO-3G; the total with nuclear repulsion is -1.137270 Ha), or
+  `total:VALUE+-TOL` against the last `Total energy (electronic + nuclear repulsion): X Ha` line; fails when
+  outside the tolerance or absent.
+- **Not covered:** Kafka delivery against a real broker (the `kafka` cases check argument handling and the
+  failure path against a closed port), anything beyond a file's existence and fixed text (no PDF layout or plot
+  checks), IBM hardware (no credentials on the host).
+
+### Dev environment (`test`, `gate`)
+
+The project's tests, mypy and docs need pytest, ruff, mkdocs and Java, which the runtime images lack. The first
+`gpu-qp test` or `gate` builds the image `quantum-pipeline:dev` from the checkout's `pdm.lock` (python base
+`gpu_qp_dev_python_base`, pdm `gpu_qp_dev_pdm_version`, hashes checked; CPU Aer from PyPI as on the workstation): 5 to
+15 min and about 3 GiB the first time, then reused. The cache key is the hash of `pdm.lock`, the base, the pdm version
+and the recipe in `templates/gpu-qp.sh.j2`; `test --rebuild-env` forces a rebuild, `gpu-qp info` says whether the image
+is current. The dev group also sits in `/opt/testtools` of that image, which `test --image` copies out once and adds to
+the GPU image's path. Each run works on a private copy of the checkout (tracked and untracked, not ignored files plus
+`.git`; never `.env`) under `~/gpu-qp/work/`, removed afterwards, so the checkout that `build` fingerprints is never
+written. Containers run as the calling user with `--userns=host` (the daemon remaps user namespaces) and
+`--cpus gpu_qp_test_jobs` (4 of the 6 cores). `gpu-qp fingerprint` ignores the dev image.
+
+Two workarounds for the container, both found on the host: the calling user has no passwd entry in the image, so Spark
+and Hadoop get `SPARK_USER`/`HADOOP_USER_NAME` (else every Spark test errors with "Invalid UID"); and the dev image
+puts a small `git` wrapper first on the path that turns the exclude-only `--diff-filter=r` of the docs revision-date
+plugin into an explicit filter (Debian's git 2.47 selects nothing for it, so `mkdocs build --strict` warned "has no git
+logs" for every page). `-q` after `--` hides pytest's summary line, because the project's own options already say `-q`.
 
 ## Benchmark runs
 
@@ -77,7 +177,7 @@ changes it. Run trees under `~/gpu-qp/bench` hold data only.
 | `stop [--run NAME] [--now]` | graceful: the cell in flight finishes (hours), run ends `STOPPED`; `--now` kills the process group and `docker stop`s cells (rerun on resume) |
 | `stop (--by TIME \| --cancel)` | host-wide power-off cap: graceful stop now, hard stop at TIME (anything `date -d` reads); `--cancel` undoes it |
 | `close --run NAME` | mark an abandoned run `CLOSED`; `resume`, `start` and the kernel pin skip it |
-| `runs` | tab-separated `NAME STATE DONE EXPECTED CURRENT NOTE`; poll with `gpu-qp runs \| awk -F'\t' '$1=="final"{print $2}'` |
+| `runs [NAME]` | tab-separated `NAME STATE DONE EXPECTED CURRENT NOTE`, one run with `NAME`; poll with `gpu-qp runs final \| tail -n 1 \| cut -f2` |
 | `fetch --run NAME [--full]` | run as tar.gz on stdout (cell dirs only with `--full`): `ssh gpu 'gpu-qp fetch --run final' \| tar xzf -` |
 | `fingerprint` | read-only per-section hash of the benchmark environment (`checkout images containers volumes networks gpuqp bench host`); compare with `diff` |
 | `side check DIR` | validate a side checkout (see below) |
@@ -186,7 +286,8 @@ scripts from `bench/`. The pilot tree (`A A2 B C H S out`) stays as run `pilot`.
   there still blocks the section.
 - A `phase.log` ends `PHASE_STOPPED` after a graceful stop, so a poller grepping `PHASE_DONE` waits forever (use
   `gpu-qp runs`).
-- `read_only_call` exempts only `matrix --list` and `sync --check`, so `build --help` refuses during a run.
+- `matrix --list` writes the case list to stderr, not stdout.
+- `ship.sh --build` waits for the build (1 to 40 min); ship without it, then `gpu-qp build --detach` for a cold image.
 
 `dump_versions.py`, plotting and the pollers live in the workstation's benchmark scripts; the GPU host has no
 plotting stack.
@@ -212,8 +313,18 @@ cd roles/gpu-qp
 molecule test -s default                # real validate.yml + data.yml + compose render + bench suite
 molecule test -s fail-fast-validation
 molecule test -s teardown
-bash tests/bench/run.sh                 # benchmark commands against fake docker/nvidia-smi/curl, ~1 min
+bash tests/bench/run.sh                 # benchmark commands against fake docker/nvidia-smi/curl, ~2 min; incl. test_help.sh, test_qpcase.sh
 ```
+
+The dispatcher's help index, per-command help, usage errors and exit codes are asserted in
+`molecule/default/verify/render.yml` (and the lock refusals in `guard.yml`); the lib's usage errors in
+`tests/bench/test_help.sh`. To look at the rendered dispatcher without a host, render `templates/gpu-qp.sh.j2` with
+the role defaults and run `gpu-qp help`, `gpu-qp COMMAND -h` and a wrong call: they need neither Docker nor a GPU.
+
+Deploying only the dispatcher and the helpers (safe while a campaign runs; the full play refuses): `ansible-playbook
+-i inventory/production/hosts.yml playbooks/site.yml -l gpu-station --tags data --skip-tags bench-guard`, with
+`--check --diff` first. It reports three changed tasks after a change to the tool: the helpers, `bench.env` and the
+host tool. `gpu-qp fingerprint` before and after differs in `gpuqp` only.
 
 `tests/bench/golden/argv.txt` holds every cell's compose command line; a lane-script change that alters it fails
 `test_golden.sh`. Molecule cannot exercise the driver, toolkit, image build or GPU smoke test; those run on a real

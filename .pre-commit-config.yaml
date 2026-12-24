@@ -72,3 +72,6 @@ repos:
 
 default_language_version:
   python: python3
+  # nodeenv's bare "latest" resolves to a prerelease (27.0.0-alpha...) whose tag it
+  # cannot parse; use the host node instead of downloading one.
+  node: system

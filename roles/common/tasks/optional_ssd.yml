@@ -136,6 +136,23 @@
       notify: Restart docker
       when: common_ssd_needs_format
 
+- name: Refresh the fstab entry of the already mounted SSD
+  # Entries written by older runs lack nofail, and a missing drive then drops the host into emergency mode.
+  # The mount module matches on the path, so this replaces the entry; state present leaves the live mount alone.
+  ansible.posix.mount:
+    path: "{{ common_ssd_mount_path }}"
+    src: "UUID={{ common_ssd_active_mount.uuid }}"
+    fstype: "{{ common_ssd_active_mount.fstype }}"
+    opts: "{{ common_ssd_mount_options }}"
+    state: present
+  become: true
+  vars:
+    common_ssd_active_mount: >-
+      {{ ansible_facts.mounts | selectattr('mount', 'equalto', common_ssd_mount_path) | first }}
+  when:
+    - common_ssd_mounted
+    - common_ssd_active_mount.uuid | default('N/A') != 'N/A'
+
 - name: Relocate systemd-journald storage onto the SSD
   ansible.builtin.include_tasks: journald_relocate.yml
   vars:
@@ -143,6 +160,28 @@
   when:
     - common_ssd_present
     - common_ssd_journald_enabled | bool
+
+- name: Create the Docker unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    mode: "0755"
+  become: true
+  when: common_ssd_present
+
+- name: Make Docker wait for the SSD mount
+  # With nofail a missing drive no longer blocks boot, and Docker would otherwise fill the SD card mountpoint.
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker.service.d/ssd-mount.conf
+    content: |
+      [Unit]
+      RequiresMountsFor={{ common_ssd_mount_path }}
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  notify: Reload systemd
+  when: common_ssd_present
 
 - name: Move Docker's data-root onto the SSD
   # common/docker.yml sets data-root only when this fact is defined.

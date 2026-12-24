@@ -20,6 +20,37 @@
     common_teardown_stack_home: "{{ gpu_qp_home }}"
     common_teardown_stack_user: "{{ ansible_user }}"
 
+- name: Stop and disable the kernel guard timer
+  ansible.builtin.systemd:
+    name: gpu-qp-kernel-guard.timer
+    enabled: false
+    state: stopped
+  become: true
+  # The timer unit does not exist on a host that never deployed the guard.
+  failed_when: false
+
+- name: Undo the kernel pin
+  # Runs before the helper directory is removed because the unpin lives in kernel-guard.sh.
+  ansible.builtin.command:
+    cmd: bash {{ gpu_qp_lib_path }}/kernel-guard.sh --unpin
+    removes: "{{ gpu_qp_lib_path }}/kernel-guard.sh"
+  become: true
+
+- name: Remove the kernel guard units and drop-in
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  become: true
+  loop:
+    - /etc/systemd/system/gpu-qp-kernel-guard.timer
+    - /etc/systemd/system/gpu-qp-kernel-guard.service
+    - /etc/systemd/system/apt-daily-upgrade.service.d/gpu-qp-kernel-guard.conf
+
+- name: Reload systemd after removing the kernel guard units
+  ansible.builtin.systemd:
+    daemon_reload: true
+  become: true
+
 - name: Remove the role file artifacts
   ansible.builtin.file:
     path: "{{ item }}"
@@ -60,3 +91,5 @@
       - "{{ gpu_qp_lib_path }}"
       - /etc/systemd/system/stack.service
       - "{{ gpu_qp_home }}"
+      - /etc/systemd/system/gpu-qp-kernel-guard.timer
+      - /etc/systemd/system/apt-daily-upgrade.service.d/gpu-qp-kernel-guard.conf

@@ -7,11 +7,16 @@
 #
 # usage: qpcase.sh <log-file> <work-dir> <H2|LiH|BeH2|NH3|ALL|NONE> [SOLVER-ARG]...
 #   H2, LiH   molecule 0 / 1 of the stack's rendered data/molecules.json
-#   BeH2, NH3 molecule 3 / 5 of the checkout's data/molecules.thesis.json
+#   BeH2, NH3 molecule 3 / 5 of the checkout's data/molecules.thesis.json, seen at /thesis/ in the container
 #   ALL       every molecule of data/molecules.json
 #   NONE      no input file selection (the case brings its own)
+# QPCASE_NEEDS_DIR=<work dir of an earlier case>: its run_configs/*.json is copied into this case's run_configs/, and
+# the token @CFG@ in the solver arguments becomes that file's path inside the container (a --dump, then a --load).
 # Writes the combined output to <log-file> and prints one line: exit=<code> secs=<n>
-# (exit=124 means the 600 s limit killed it). Always exits 0 unless called wrongly.
+# (exit=124 means the time limit killed it, exit=98 that the needed configuration was missing).
+# The container is named gpu-qp-case-<matrix dir>-<case dir>. Killing the docker client does not stop its container,
+# so on a timeout, on INT/TERM/HUP and at the end the runner stops and removes that container itself.
+# Always exits 0 unless called wrongly.
 
 set -uo pipefail
 
@@ -20,7 +25,12 @@ SOURCE="{{ gpu_qp_source_path }}"
 COMPOSE_FILE="$STACK_HOME/docker-compose.yml"
 SERVICE="quantum-pipeline-gpu"
 CONTAINER_ROOT="/usr/src/quantum_pipeline"
-CASE_TIMEOUT=600
+# Where the checkout's thesis molecules appear in the container. Not under $CONTAINER_ROOT/data: the stack mounts that
+# directory read-only from the host, and runc cannot create the mount point of a file inside it ("create mountpoint
+# ... read-only file system"), which failed every case.
+THESIS_IN_CONTAINER="/thesis/molecules.thesis.json"
+# The limit of one case in seconds; GPU_QP_CASE_TIMEOUT overrides it (for testing the timeout path).
+CASE_TIMEOUT="${GPU_QP_CASE_TIMEOUT:-600}"
 
 if [ $# -lt 3 ]; then
   echo "usage: qpcase.sh <log-file> <work-dir> <H2|LiH|BeH2|NH3|ALL|NONE> [SOLVER-ARG]..." >&2
@@ -31,11 +41,12 @@ work=$2
 molecule=$3
 shift 3
 
+thesis=false
 case "$molecule" in
   H2)   selection=(-f data/molecules.json --molecule-index 0) ;;
   LiH)  selection=(-f data/molecules.json --molecule-index 1) ;;
-  BeH2) selection=(-f data/molecules.thesis.json --molecule-index 3) ;;
-  NH3)  selection=(-f data/molecules.thesis.json --molecule-index 5) ;;
+  BeH2) selection=(-f "$THESIS_IN_CONTAINER" --molecule-index 3); thesis=true ;;
+  NH3)  selection=(-f "$THESIS_IN_CONTAINER" --molecule-index 5); thesis=true ;;
   ALL)  selection=(-f data/molecules.json) ;;
   NONE) selection=() ;;
   *) echo "qpcase.sh: unknown molecule $molecule" >&2; exit 2 ;;
@@ -43,19 +54,54 @@ esac
 
 mkdir -p "$work/run_configs"
 
-# The stack mounts only its own data/ (molecules.json); the thesis molecules
-# come from the checkout, read-only, as `gpu-qp bench` does.
+# The thesis molecules come from the checkout, read-only, and only for the cases that use them.
 mounts=()
-if [ -f "$SOURCE/data/molecules.thesis.json" ]; then
-  mounts=(-v "$SOURCE/data/molecules.thesis.json:$CONTAINER_ROOT/data/molecules.thesis.json:ro")
+if [ "$thesis" = true ] && [ -f "$SOURCE/data/molecules.thesis.json" ]; then
+  mounts=(-v "$SOURCE/data/molecules.thesis.json:$THESIS_IN_CONTAINER:ro")
 fi
 
+# A case that loads a configuration an earlier case dumped.
+args=("$@")
+if [ -n "${QPCASE_NEEDS_DIR:-}" ]; then
+  cfg="$(find "$QPCASE_NEEDS_DIR/run_configs" -maxdepth 1 -name '*.json' 2>/dev/null | sort | tail -n 1)"
+  if [ -z "$cfg" ]; then
+    echo "qpcase.sh: $QPCASE_NEEDS_DIR/run_configs holds no *.json to load" >"$log"
+    echo "exit=98 secs=0"
+    exit 0
+  fi
+  cp "$cfg" "$work/run_configs/"
+  for i in "${!args[@]}"; do
+    args[i]="${args[i]//@CFG@/$CONTAINER_ROOT/run_configs/$(basename "$cfg")}"
+  done
+fi
+
+cname="gpu-qp-case-$(basename "$(dirname "$work")")-$(basename "$work")"
+stop_case() {
+  docker stop -t 5 "$cname" >/dev/null 2>&1
+  docker rm -f "$cname" >/dev/null 2>&1
+}
+stop_case
+pid=""
+trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; stop_case; exit 143' INT TERM HUP
+
 start=$(date +%s)
-timeout -k 10 "$CASE_TIMEOUT" docker compose -f "$COMPOSE_FILE" run --rm -T \
+# In the background, so that a signal reaches the trap at once instead of after the case.
+timeout -k 10 "$CASE_TIMEOUT" docker compose -f "$COMPOSE_FILE" run --rm -T --name "$cname" \
   --user "$(id -u):$(id -g)" -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib \
   -v "$work:$CONTAINER_ROOT/gen" \
   -v "$work/run_configs:$CONTAINER_ROOT/run_configs" \
   ${mounts[@]+"${mounts[@]}"} \
-  "$SERVICE" ${selection[@]+"${selection[@]}"} "$@" </dev/null >"$log" 2>&1
+  "$SERVICE" ${selection[@]+"${selection[@]}"} ${args[@]+"${args[@]}"} </dev/null >"$log" 2>&1 &
+pid=$!
+wait "$pid"
 code=$?
+pid=""
+if [ "$code" = 124 ] || [ "$code" = 137 ]; then
+  echo "qpcase.sh: the case hit its ${CASE_TIMEOUT} s limit; container $cname stopped and removed" >>"$log"
+fi
+stop_case
+if docker inspect "$cname" >/dev/null 2>&1; then
+  echo "qpcase.sh: WARNING container $cname is still present after stop and rm" >>"$log"
+  echo "qpcase.sh: container $cname could not be removed" >&2
+fi
 echo "exit=$code secs=$(( $(date +%s) - start ))"

@@ -6,7 +6,7 @@
 #   pick album  <host> <query>      assign an album to the tracks the query matches
 #   pick fix    <host> [<query>]    the library review (media-import --library) over ssh
 #   pick remove <host> [<query>]    queue tracks to be moved aside (fzf multi-select)
-#   pick remove <host> --purge      empty removed/ (the files moved aside)
+#   pick remove <host> --purge      delete the safe files in removed/ (the files moved aside)
 #   pick remove <host> --delete [<query>]  delete the picked tracks now, past the quarantine
 #
 # On the media host the `pick` command (a wrapper the media role installs) leaves the
@@ -18,8 +18,8 @@
 # `media-sync --apply` moves them (logged, undoable) rather than deleting them;
 # `music/` is a send-only Syncthing share, so a delete here would reach the vault copy.
 #
-# Flags: --yes (skip the confirmation), --purge (empty the quarantine instead of
-# picking tracks), --delete (delete the picked files now: no quarantine, no undo,
+# Flags: --yes (skip the confirmation), --purge (delete what media-sync judges
+# safe in the quarantine instead of picking tracks), --delete (delete the picked files now: no quarantine, no undo,
 # only the nightly restic snapshot). Env: LIB (the library root on the host), REMOVED
 # ($LIB/removed), FZF, SSH (overridable for tests), PICK_LOCAL=1 (set by the host's
 # wrapper: no ssh, no host argument).
@@ -46,7 +46,7 @@ usage() {
 pick album  <host> <query>      assign an album to the tracks the query matches
 pick fix    <host> [<query>]    the library review (media-import --library) over ssh
 pick remove <host> [<query>]    queue tracks to be moved aside (fzf multi-select)
-pick remove <host> --purge      empty removed/
+pick remove <host> --purge      delete the safe files in removed/
 pick remove <host> --delete [<query>]  delete the picked tracks now (no undo)
 On the media host leave out <host>. Flags: --yes, --purge, --delete.
 EOF
@@ -171,9 +171,8 @@ purge_quarantine() {
     fi
     echo "${BOLD}the quarantine holds:${OFF}"
     printf '%s\n' "$listing" | sed 's/^/  /'
-    confirm "delete all of it?"
-    remote "rm -rf '$REMOVED'"
-    echo "${GREEN}purged${OFF} $REMOVED"
+    confirm "delete what media-sync judges safe (duplicates, removed on request)? the rest stays"
+    remote "media-sync --removed --purge"
 }
 
 pick_remove() {

@@ -58,7 +58,7 @@ common_log_rotation_days: 30
 common_log_compression: true
 
 common_ssd_filesystem: "ext4"
-common_ssd_mount_options: "defaults,noatime,errors=remount-ro"
+common_ssd_mount_options: "defaults,noatime,errors=remount-ro,nofail,x-systemd.device-timeout=10s"
 common_ssd_format: false
 
 # Stack management
@@ -138,6 +138,9 @@ common_watchtower_compose_service:
     - "/var/run/docker.sock:/var/run/docker.sock"
   service_networks:
     - stack
+  # Label-enabled mode skips an unlabelled Watchtower, so without this it never updates itself.
+  service_labels:
+    - "com.centurylinklabs.watchtower.enable=true"
   service_resources:
     limits:
       memory: 256M
@@ -154,7 +157,8 @@ common_watchtower_env_vars:
     (ntfy_server_url | regex_replace('^https?://', '')) ~ '/' ~ ntfy_topic
     if vault_ntfy_api_key is defined else '' }}
 
-# Only the monitoring host may scrape this port, which each host's firewall_rules in host_vars enforce.
+# Only the monitoring host may scrape this port. Each host's firewall_rules in host_vars set the source, and
+# firewall_docker_user_filter makes that apply to this Docker-published port.
 common_cadvisor_port: 8085
 common_cadvisor_compose_service:
   service_name: cadvisor

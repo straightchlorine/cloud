@@ -5,6 +5,9 @@ firewall_common_ports:
   - {port: 22, comment: "SSH"}
   - {port: 4545, comment: "Navidrome"}
 
+# Makes the src of firewall_rules apply to Docker-published ports too. Enabled here first to prove the ufw reload;
+# the other Docker hosts (media, pi-automation, gpu-station) follow once validated.
+firewall_docker_user_filter: true
 firewall_rules:
   - {port: 8084, proto: "tcp", src: "192.168.20.5", comment: "Watchtower metrics (Prometheus scrape)"}
   - {port: 8085, proto: "tcp", src: "192.168.20.5", comment: "cAdvisor metrics (Prometheus scrape)"}

@@ -105,44 +105,18 @@
     - restic_legacy_sudoers.stat.exists
     - restic_legacy_left.matched == 0
   block:
-    - name: Look at whether the push-model file is itself a general grant
-      ansible.builtin.command:
-        argv: [grep, -qE, '(NOPASSWD:|,)[[:space:]]*ALL[[:space:]]*$', /etc/sudoers.d/backup-user]
-      register: restic_legacy_sudoers_general
-      changed_when: false
-      failed_when: restic_legacy_sudoers_general.rc not in [0, 1]
-
-    - name: Move the connection user's general grant out of the push-model file
-      # Older installs wrote backup's NOPASSWD: ALL into this file next to restic env_keep defaults.
-      # The grant moves unchanged to its own file, so retiring the push-model file grants and revokes nothing.
-      ansible.builtin.copy:
-        content: "backup ALL=(root) NOPASSWD: ALL\n"
-        dest: /etc/sudoers.d/ansible-backup
-        owner: root
-        group: root
-        mode: "0440"
-        validate: visudo -cf %s
-      when:
-        - restic_connection_user == 'backup'
-        - restic_legacy_sudoers_general.rc == 0
-
     - name: Look for a general passwordless sudo grant for the backup account
-      # This is needed only when Ansible connects as backup and the file is the command-limited restic grant.
-      # The check is the capability itself: that grant cannot allow /usr/bin/true, so success means another
-      # general grant exists and removing the file cannot lock the play out of root.
+      # Needed only when Ansible connects as backup: success means a general grant exists, and if it is the
+      # push-model file itself the proof below fails and restores the file instead of locking the play out.
       ansible.builtin.command:
         argv: [runuser, -u, backup, --, sudo, -n, -u, root, /usr/bin/true]
       register: restic_legacy_other_sudo_grant
       changed_when: false
       failed_when: false  # rc 1 means no general grant; the next tasks read the result
-      when:
-        - restic_connection_user == 'backup'
-        - restic_legacy_sudoers_general.rc != 0
+      when: restic_connection_user == 'backup'
 
     - name: Retire the push-model sudoers file
-      when: >-
-        restic_connection_user != 'backup' or restic_legacy_sudoers_general.rc == 0
-        or restic_legacy_other_sudo_grant.rc == 0
+      when: restic_connection_user != 'backup' or restic_legacy_other_sudo_grant.rc == 0
       block:
         - name: Keep a disabled copy while the removal is proven
           # sudo skips files in sudoers.d whose name contains a dot, so the copy grants nothing.
@@ -182,17 +156,16 @@
               password. Check sudo -l -U backup before the next run.
 
     - name: Report the sudoers file Ansible still depends on
-      # Left only when the file is the command-limited restic grant and backup has no other root grant.
+      # Left only when backup has no root grant outside the push-model file.
       # The ignored failure makes the kept, root-equivalent file visible; stopping would leave the host
       # half-migrated.
       ansible.builtin.fail:
         msg: >-
           Kept /etc/sudoers.d/backup-user: its restic wildcard rule is backup's only root grant, and Ansible
           connects as backup. Grant backup NOPASSWD: ALL in its own sudoers file, then rerun to retire it.
-      ignore_errors: true
+      ignore_errors: true  # noqa: ignore-errors
       when:
         - restic_connection_user == 'backup'
-        - restic_legacy_sudoers_general.rc != 0
         - restic_legacy_other_sudo_grant.rc != 0
 
     - name: Read the legacy backup account

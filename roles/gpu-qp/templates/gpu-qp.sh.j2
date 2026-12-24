@@ -6,6 +6,8 @@
 # The deploy uses the same commands, so a by-hand build or check is the deployed one.
 # The benchmark-run commands (status start stop close runs fetch fingerprint side resume) live in the
 # helper directory $LIB; this file only checks it against the manifest of its own deploy and hands over.
+# `gpu-qp help` is the index, `gpu-qp help COMMAND` or `COMMAND -h` the full text; exit codes: 0 done,
+# 1 it ran and failed or host state refuses it, 2 wrong usage.
 
 set -euo pipefail
 
@@ -53,187 +55,581 @@ RUN_DEFAULTS=(
   --report
 )
 DEFAULT_OPTIMIZER="{{ gpu_qp_optimizer }}"
+# The dev environment of `gpu-qp test`, `gate` and `py`: image, Python base, pdm version, default parallelism.
+DEV_IMAGE="{{ gpu_qp_dev_image }}"
+DEV_BASE="{{ gpu_qp_dev_python_base }}"
+DEV_PDM="{{ gpu_qp_dev_pdm_version }}"
+TEST_JOBS="{{ gpu_qp_test_jobs }}"
 
-usage() {
-  cat <<EOF
-Usage: gpu-qp <command> [options]
+COMMANDS="pull patch sync build check run bench matrix scan test gate py info log wait reap status start stop resume close runs fetch fingerprint side help"
 
-Commands:
-  pull [--reset] [BRANCH]
-      Fetch the source checkout's origin and fast-forward it, switching to
-      BRANCH first. Without BRANCH, updates the branch that is checked out.
-      --reset  hard-reset to origin instead of fast-forwarding - for a branch
-               that was rebased or amended upstream
-      Checkout: $SOURCE
+# The usage line(s) of one command. The campaign commands live in the helper lib, which owns their synopsis.
+syn() {
+  case "$1" in
+    pull) echo "gpu-qp pull [--reset] [BRANCH]" ;;
+    patch) echo "gpu-qp patch [--reset]   < DIFF" ;;
+    sync) echo "gpu-qp sync [--check] [--build]   < BUNDLE" ;;
+    build) echo "gpu-qp build [--force] [--detach]" ;;
+    check) echo "gpu-qp check" ;;
+    run) echo "gpu-qp run [--cpu] [SOLVER-OPTION]..." ;;
+    bench) echo "gpu-qp bench [ARG]..." ;;
+    matrix) echo "gpu-qp matrix [--group NAME]... [--only ID]... [--list] [--force] [--detach]" ;;
+    scan) echo "gpu-qp scan [--all] [IMAGE]" ;;
+    test) echo "gpu-qp test [--image] [--jobs N] [--rebuild-env] [--detach] [-- PYTEST-ARGS...]" ;;
+    gate) echo "gpu-qp gate [--detach]" ;;
+    wait) echo "gpu-qp wait build|matrix|test|gate [--for SECONDS]" ;;
+    reap) echo "gpu-qp reap" ;;
+    py) echo "gpu-qp py [--gpu] [FILE|-]" ;;
+    info) echo "gpu-qp info" ;;
+    log) echo "gpu-qp log [build|test|gate|env|run|bench|matrix] [-n LINES]" ;;
+    help) echo "gpu-qp help [COMMAND]" ;;
+    *) bash "$LIB/cli.sh" _synopsis "$1" 2>/dev/null || echo "gpu-qp $1 ...   (helper lib missing: redeploy the role)" ;;
+  esac
+}
 
-  patch [--reset]
-      Apply a unified diff read from stdin to the checkout (git apply --index,
-      so new files are included) to test uncommitted workstation changes. The
-      build revision becomes <sha>+patched-<hash>, so 'gpu-qp build' rebuilds.
-      Refuses empty input. Patches stack until reset; 'pull' needs --reset
-      while one is applied.
-      --reset  first drop everything uncommitted in the checkout (git reset
-               --hard + git clean -fd), i.e. the previous patch
-      e.g.  (git diff HEAD; git ls-files -o --exclude-standard -z |
-             xargs -0 -n1 git diff --no-index /dev/null) | ssh gpu 'gpu-qp patch --reset'
+# The short index: what exists, grouped by purpose, and the common sequences.
+index() {
+  cat <<'EOF'
+gpu-qp - build, test and benchmark the quantum-pipeline GPU image on this host.
+Usage: gpu-qp COMMAND [OPTIONS]        Full text of one command: gpu-qp help COMMAND  (or COMMAND -h)
 
-  sync [--check] [--build]
-      Make the checkout the workstation's tree as it is: a bundle on stdin names
-      the base commit and carries the diff of everything on top of it (untracked
-      files included). Fetches origin, checks the branch out at exactly that
-      commit, drops whatever was applied before, applies the diff. The revision
-      becomes <base>+patched-<digest>, so 'gpu-qp build' rebuilds. Replaces the
-      reset / pull --reset / patch --reset sequence.
-      --check  only verify that the bundle would apply; change nothing
-      --build  run 'gpu-qp build' afterwards
-      Workstation side: scripts/gpu-qp/ship.sh [--build] [HOST|-]
+Develop - change the checkout or the image; refused while a campaign runs:
+  pull [--reset] [BRANCH]       fast-forward the checkout from origin (committed work only)
+  patch [--reset]               apply a diff from stdin on top of the checkout
+  sync [--check] [--build]      make the checkout equal the workstation tree (bundle on stdin)
+  build [--force] [--detach]    build the GPU image from the checkout (1 to 40 min: use --detach)
+  check                         prove the image runs on the GPU (under 1 min)
+  run [--cpu] [OPTION]...       one VQE simulation; output in gen/<UTC>/
+  bench [ARG]...                the fast-path benchmark script of the checkout
+  matrix [--group G] [--list]   the CLI validation matrix (hours for all: --detach; --list shows the cases)
+  scan [--all] [IMAGE]          Trivy vulnerability scan of an image
+  test [--image] [-- ARGS]      the project's pytest suite on the synced checkout (first call builds a dev image)
+  gate                          ruff, format, mypy, tests and strict docs build; one summary line per step
+  py [--gpu] [FILE|-]           run a Python script inside the built image with the checkout's package
+Campaigns - the thesis benchmark; one run at a time holds the host:
+  start --run NAME PHASE...     start or resume a run in the background (--check: preflight only)
+  status [--run NAME]           progress, newest errors and ETA of the active run
+  runs [NAME]                   one line per run: state, cells done
+  stop [--run NAME] [--now]     end a run after its cell in flight, or at once
+  resume [--dry-run]            restart what a power-off or a stop left unfinished
+  close --run NAME              give an abandoned run the final state CLOSED
+  fetch --run NAME [--full]     the run as tar.gz on stdout
+Host - read-only, except reap:
+  info                          what the host is on: code, image, GPUs, disk, campaign
+  log [build|test|gate|run...]  tail of the newest log of that kind (build test gate env run bench matrix)
+  wait build|matrix|test|gate   progress of a --detach job; waits up to 100 s; exit 0 ok, 1 failed, 3 running
+  reap                          stop this tool's leftover containers and detached jobs
+  fingerprint                   hash of the benchmark environment (prove a test changed nothing)
+  side check DIR                may a second checkout run beside a campaign?
 
-  build [--force]
-      Build $IMAGE from docker/Dockerfile.gpu with:
-$(printf '        %s\n' "${BUILD_ARGS[@]}")
-      Skipped while neither these nor the source revision changed since the
-      last successful build. App-code changes rebuild fast: Docker reuses every
-      cached layer before the source copy.
-      --force  build even when nothing changed
-      Logs: $LOG_DIR/build-<UTC timestamp>.log (build-latest.log is the newest)
+Common sequences (from the workstation each is ONE command: ssh gpu 'gpu-qp ...'):
+  Is the host free?                  gpu-qp info          (campaign: none = free; else gpu-qp status)
+  Test my uncommitted tree on GPU:   bash ~/code/cloud/scripts/gpu-qp/ship.sh     (workstation, repo root)
+                                     gpu-qp build --detach ; gpu-qp wait build ; gpu-qp check
+                                     gpu-qp run --molecule-index 0 --max-iterations 30
+  Test a pushed branch:              gpu-qp pull --reset BRANCH ; gpu-qp build ; gpu-qp check
+  Run the project's own gate:        sync as above ; gpu-qp gate --detach ; gpu-qp wait gate     (about 10 min)
+  Run the CLI matrix:                gpu-qp matrix --list --group opt-fast ; gpu-qp matrix --group opt-fast
+  Anything over 2 min (a call is cut off):  gpu-qp build --detach ; gpu-qp wait build     (wait again while it exits 3)
+                                     same for matrix, test and gate: gpu-qp CMD --detach ; gpu-qp wait CMD
 
-  check
-      Prove the image runs on the GPU, inside the worker container:
-        - Aer's available_devices() lists GPU
-        - a Bell circuit executed with device="GPU", which cannot quietly fall
-          back to the CPU - the CUDA controller raises instead
-        - ldd resolves every one of Aer's shared objects
-      Also prints the image size, the driver and the cards' compute capability.
-
-  run [--cpu] [SOLVER-OPTION]...
-      One VQE simulation, on the GPU unless --cpu. Every run starts with
-        ${RUN_DEFAULTS[*]} --optimizer $DEFAULT_OPTIMIZER --gpu
-      and appends the options given here, which override those by name.
-      --cpu  omit --gpu (CPU / fast-path cases); consumed here, not passed on
-      --optimizer given here replaces the default one instead of being added to it
-      Writes $GEN_DIR/<UTC timestamp>/:
-        run.log   the combined output, teed live
-        run.json  arguments, exit status, image id, source revision, driver
-        the report and the convergence plots
-      e.g.  gpu-qp run --molecule-index 1 --basis cc-pvdz --max-iterations 250
-
-  bench [ARG]...
-      Run $BENCH_SCRIPT from the checkout inside the image, as the calling
-      user, passing ARG through. The checkout's scripts/ (read-only) and data/
-      (read-only, so data/molecules.thesis.json is there) are mounted; benchmarks/
-      is writable under the run directory. Defaults to --output <run dir>/bench.json
-      (an ARG --output overrides it). Writes $GEN_DIR/<UTC timestamp>/bench.log
-      and bench.json. Prints what is missing if the script is not in the checkout.
-
-  matrix [--group NAME]... [--only ID]... [--list]
-      Run the phase-02 validation matrix against the image: every case of
-      $MATRIX_CASES is one container run (600 s limit each, through
-      $MATRIX_RUNNER) of the solver on H2, LiH, BeH2 or NH3. Takes about two hours
-      in full; a group is minutes. Meant for a quiet host - cases use the GPU.
-      --group NAME  only that group (repeatable): opt-fast opt-gpu opt-shots sim
-                    noise init budget io repro scale errors doc-example
-      --only ID     only that case (repeatable; combines with --group as a union)
-      --list        print the selected cases (id, group, molecule, expectation,
-                    estimated seconds) and run nothing
-      Verdict per case: pass when the exit code equals the expected one (if the
-      case has one) and the expected substring is in the log (if it has one; a
-      leading ! means absent); fail otherwise. env instead of fail when the log
-      shows a known host limit (IBM connection failed, Invalid combination of
-      simulation method and device, KafkaProducerError); info for cases that
-      only record an outcome. Exit 1 if any case fails.
-      Writes $GEN_DIR/matrix-<UTC timestamp>/: <id>.log per case and
-      summary.tsv (id, group, exit, secs, verdict, decisive line).
-      e.g.  ssh gpu 'gpu-qp matrix --group opt-fast'
-
-  scan [--all] [IMAGE]
-      Scan IMAGE (default $IMAGE) for vulnerabilities with Trivy, filtered the
-      way CI uploads them: HIGH and CRITICAL with a fix available, minus the
-      checkout's .trivyignore. Prints a summary by severity, source and package.
-      --all  every severity, fixed or not, no ignore file
-      Report: $LOG_DIR/scan-<UTC timestamp>.json   Scanner: $TRIVY_IMAGE
-
-  Benchmark runs: the thesis benchmark, one run at a time on this host. A run keeps the
-  code, lane matrix and compose override it started with, so a deploy never changes it.
-  While one holds the lock, pull patch sync build check run bench matrix scan refuse to
-  start (GPU_QP_IGNORE_RUN=1 overrides; -h/--help, matrix --list and sync --check are exempt).
-
-  status [--run NAME] [SECTION]... [PHASE]...
-      The active run (the one holding the lock, else bench/current): host, processes,
-      per-phase progress, newest errors and the remaining-time estimate. --pipe,
-      --airflow, --iceberg, --monitor and --batch probe the stack; --all shows every
-      section; --no-color. Exit 0 whenever the arguments are valid, "no runs" included.
-  resume [--run NAME [--phases "P1 [P2...]"]] [--allow-host-change] [--dry-run]
-      Start again what a power-off or a stop left unfinished: every STOPPED, ORPHANED or
-      INCOMPLETE (cut off, e.g. by a power loss) run that has cells left, oldest first, one
-      after another: each starts only when the one before ended DONE or FAILED, any other
-      end stops the chain. With --run, only that run, in any ended state. Done cells are
-      skipped. A run whose supervise is alive is never touched; the rest waits for it. An
-      ORPHANED run (lanes alive, supervise gone) is stopped with stop --now first. Refuses
-      while a stop --by cap is armed (gpu-qp stop --cancel first), while runs are already
-      queued, while something else holds the bench lock, and when another resume runs.
-      Prints one 'run' row per run (name, state, cells left, what happens) and one 'cell'
-      row per cell left (run, phase, lane, molecule, seed).
-      --phases       with --run: run only these phases of the run (see start)
-      --allow-host-change  passed to start (see there)
-      --dry-run      print the rows, plus a stack row per stopped stack container start would
-                     restart, and change nothing
-      e.g.  gpu-qp stop --by "fri 20:30"   before the power-off, then  gpu-qp resume
-  start (--run NAME | --check) [--upgrade-lib] [--allow-host-change] [--phases "P1 [P2...]"] [PHASE]...
-      Start run NAME in the background (phases are required the first time and stored)
-      or resume it: done cells are skipped. Run as the bench owner. Refuses a done run,
-      a legacy run, a closed run and a second run. Takes the lock, then starts (docker start)
-      any stopped container of the stack (never compose up, never a recreate; waits up to
-      GPU_QP_STACK_WAIT_SEC, 120, for it to be healthy), runs the preflight (a running side
-      stack, see 'side', fails it) and snapshots the helpers into the run. The preflight
-      host row compares kernel, NVIDIA driver, nvidia-ctk and Docker versions with the
-      run's <run>/host record (written at its first start) and FAILs on a difference.
-      --check        only the preflight: one ok|FAIL line per check, no lock taken
-      --upgrade-lib  replace the run's helper snapshot with the installed one (logged)
-      --allow-host-change  accept a changed host: logged in supervise.log, appended to
-                     <run>/host.changes, and the new signature becomes the run's record
-      --phases       on a resume, run only these phases of the run (the first list is kept
-                     in <run>/phases.orig; a phase the run never had is refused)
-  stop [--run NAME] [--now]
-      Graceful: finish the cell in flight, then stop. --now kills the run and its cell
-      containers; the cell reruns on resume.
-  stop (--by TIME | --cancel)
-      The one power-off cap of the host, for whatever runs. --by TIME (anything 'date -d'
-      reads, in the future) stops the running run gracefully now (no new cell starts) and
-      leaves a detached sleeper (bench/stop.by, log stop.by.log) that at TIME kills the
-      resume waiters and runs stop --now on the run holding the lock; 'status' shows
-      'stop by'. --cancel drops it: kills the sleeper and the waiters, removes bench/stop.by
-      and the running run's stop.request. e.g.  gpu-qp stop --by "fri 20:30"
-  close --run NAME
-      Give an abandoned run (stopped, cut off, failed, blocked) the final state CLOSED:
-      resume, start and the kernel pin guard skip it. Refuses a run in progress.
-  runs
-      One tab-separated line per run: NAME STATE DONE EXPECTED CURRENT NOTE.
-      States: RUNNING ORPHANED DONE FAILED BLOCKED STOPPED CLOSED INCOMPLETE.
-  fetch --run NAME [--full]
-      A tar.gz of the run on stdout: code, tables and driver logs; --full adds the cell
-      directories. e.g.  ssh gpu 'gpu-qp fetch --run final' | tar xzf -
-  fingerprint
-      Read-only digest of the benchmark environment (checkout, images, containers, volumes,
-      networks, gpu-qp files, run trees): one line per section with a 16-hex hash, then
-      FINGERPRINT <hash>. Side stacks (project qpside-*) are left out; the checkout's
-      .git/index is not touched. e.g.  gpu-qp fingerprint > before; ...; diff before <(gpu-qp fingerprint)
-  side check DIR
-      Is the checkout DIR safe to bring up beside the benchmark stack? Renders its
-      compose config as project qpside-<name of DIR> with DIR/compose/side.override.yml
-      (read-only) and fails, one line per problem, on: a run in progress (the bench lock is
-      held); a bind mount of a path under ~/gpu-qp outside DIR; a network_mode other than
-      a qpside container's; a volume or network name the bench stack uses; a Docker socket
-      mount; a build of a protected image (quantum-pipeline:cpu quantum-pipeline:gpu, the
-      Spark image, ml-*); the bench S3_ENDPOINT or R2_* values; less free disk on / than
-      the floor plus the side margin. Prints OK otherwise. Bring the stack up by hand with
-      -p qpside-<name>.
-      Run trees: $BENCH_ROOT  Helpers: $LIB
-
-  help
-      Show this message. Every command also takes -h/--help.
-
-Copy runs back from your workstation: scripts/gpu-qp/collect.sh (cloud repo)
+Exit codes: 0 done; 1 it ran and failed, or host state refuses it (a campaign holds the lock); 2 wrong usage;
+            3 only from wait: the job is still running.
 EOF
+}
+
+help_text() {
+  case "$1" in
+    pull) cat <<EOF
+$(syn pull)
+
+Brings the source checkout ($SOURCE) to the current commit of origin, the
+workstation repository. Only COMMITTED work travels this way; for an uncommitted
+tree use sync.
+  BRANCH   switch to it first (default: the branch that is checked out)
+  --reset  git reset --hard and clean -fd, then hard-reset to origin/BRANCH: for a branch that was
+           rebased or amended upstream, or to throw away a sync or patch
+Changes:  the checkout: HEAD, working tree, .git/gpu-qp-patch. --reset DESTROYS uncommitted edits and
+          untracked files there (ignored files such as .env survive). The image is not touched.
+Refuses:  while a campaign holds the lock; while the checkout carries a patch or sync (use --reset).
+Takes:    seconds. The network step stops after 300 s with "route to origin down".
+Exit:     0 done; 1 git failed, origin unreachable or refused by host state; 2 wrong usage.
+Next:     gpu-qp build, then gpu-qp check
+e.g.      gpu-qp pull --reset master
+EOF
+      ;;
+    patch) cat <<EOF
+$(syn patch)
+
+Applies a unified diff from stdin to the checkout ($SOURCE) with git apply --index, new files
+included. The build revision becomes <sha>+patched-<hash>, so 'gpu-qp build' rebuilds.
+Prefer sync: it also carries binary files and pins the base commit.
+  --reset  first drop everything uncommitted in the checkout (git reset --hard + clean -fd)
+Changes:  the checkout and .git/gpu-qp-patch. --reset DESTROYS uncommitted edits and untracked files.
+          Patches stack until reset. The image is not touched.
+Refuses:  empty stdin, a terminal as stdin, a diff that does not apply to the checked-out commit
+          (try --reset), a running campaign.
+Takes:    seconds.
+Exit:     0 applied; 1 refused or the diff does not apply; 2 wrong usage.
+Next:     gpu-qp build
+e.g.      (git diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 -n1 git diff --no-index /dev/null) > /tmp/my.diff
+          ssh gpu 'gpu-qp patch --reset' < /tmp/my.diff
+EOF
+      ;;
+    sync) cat <<EOF
+$(syn sync)
+
+Makes the checkout ($SOURCE) the workstation's tree exactly as it is. Stdin is a bundle made by
+the workstation script (it names the base commit and carries the diff of everything on top,
+untracked and binary files included). Fetches origin, checks the branch out at the base commit,
+drops whatever was applied before, applies the diff. The revision becomes <base>+patched-<digest>.
+  --check  verify only that the bundle would apply (on a throwaway index); the checkout is not changed,
+           but origin is fetched
+  --build  run 'gpu-qp build' afterwards
+Workstation side (run in the quantum-pipeline repo, not on the host):
+          bash ~/code/cloud/scripts/gpu-qp/ship.sh [--check] [--build] [HOST|-]
+Changes:  the checkout: branch, HEAD, working tree, .git/gpu-qp-patch. DESTROYS uncommitted edits and
+          untracked files there (ignored files such as .env survive). With --build also the image.
+Refuses:  stdin that is a terminal or lacks the header; a truncated bundle (digest mismatch); a base
+          commit origin does not have ("commit it on the workstation first"); a running campaign.
+Takes:    seconds; a build adds 1 to 40 min.
+Exit:     0 done (or would apply); 1 refused or does not apply; 2 wrong usage.
+Next:     gpu-qp build (unless --build), then gpu-qp check
+e.g.      cd ~/code/quantum-pipeline && bash ~/code/cloud/scripts/gpu-qp/ship.sh --check
+EOF
+      ;;
+    build) cat <<EOF
+$(syn build)
+$(detached build "1 to 40 min")
+
+Builds $IMAGE from docker/Dockerfile.gpu of the checkout with
+$(printf '  %s\n' "${BUILD_ARGS[@]}")
+Skipped while neither these nor the source revision changed since the last good build.
+  --force  build even when nothing changed
+Changes:  REPLACES the image $IMAGE (the one campaigns use). Writes the fingerprint file
+          $FINGERPRINT_FILE after a good build only.
+Refuses:  a Dockerfile whose last FROM is nvidia/cuda (error 804 on GeForce cards); a running campaign.
+Output:   $LOG_DIR/build-<UTC>.log, build-latest.log is the newest. A failed build prints its last
+          30 lines and the log path. Follow it: gpu-qp log build
+Duration: about 1 min when only app code changed, about 5 min with a warm layer cache, about 40 min when
+          qiskit-aer is compiled again.
+Exit:     0 built or already up to date; 1 build failed or refused; 2 wrong usage.
+Next:     gpu-qp check
+EOF
+      ;;
+    check) cat <<EOF
+$(syn check)
+
+Proves the image runs on the GPU, inside the worker container:
+  - Aer's available_devices() lists GPU
+  - a Bell circuit executed with device="GPU", which cannot fall back to the CPU
+  - ldd resolves every one of Aer's shared objects
+First it prints the image size, the driver and the cards' compute capability.
+Changes:  nothing (a --rm container). Warns on stderr when the checkout changed since the image was built.
+Refuses:  a missing image (gpu-qp build first); a running campaign.
+Takes:    usually well under 1 min.
+Container: named gpu-qp-check-<pid>; if this command is interrupted (^C, kill) it stops and removes it, and
+          gpu-qp reap clears what a SIGKILL or a lost connection left behind.
+Exit:     0 all [OK]; 1 a [FAIL] line (the first one says why); 2 wrong usage.
+Next:     gpu-qp run --molecule-index 0 --max-iterations 30
+EOF
+      ;;
+    run) cat <<EOF
+$(syn run)
+
+One VQE simulation in the worker container, on the GPU unless --cpu. Starts with
+  ${RUN_DEFAULTS[*]} --optimizer $DEFAULT_OPTIMIZER --gpu
+and appends the options given, which override those by name (a given --optimizer replaces the
+default one). --cpu leaves out --gpu and is not passed on. SOLVER-OPTION: any quantum-pipeline option.
+Changes:  only $GEN_DIR/<UTC>/ : run.log (output, live), run.json (arguments, exit status,
+          image id, source revision, driver), the report and plots.
+Refuses:  a missing image; a running campaign.
+Takes:    a small H2 run is seconds to a minute; no time limit of its own. Detach a long one:
+          ssh gpu 'nohup gpu-qp run ... >/dev/null 2>&1 </dev/null & echo started', then gpu-qp log run
+Container: named gpu-qp-run-<UTC>; if this command is interrupted (^C, kill) it stops and removes it, and
+          gpu-qp reap clears what a SIGKILL or a lost connection left behind.
+Exit:     the solver's exit status; 2 wrong usage of run itself.
+Next:     gpu-qp log run     or read the run directory printed at the end
+e.g.      gpu-qp run --molecule-index 1 --basis cc-pvdz --max-iterations 250
+EOF
+      ;;
+    bench) cat <<EOF
+$(syn bench)
+
+Runs $BENCH_SCRIPT from the checkout inside the image, as the calling user (this is the fast-path
+script, not a benchmark campaign). ARG goes to the script. The checkout's scripts/ and data/ are mounted
+read-only, so a patched script runs without a rebuild; benchmarks/ is writable under the run directory.
+Changes:  only $GEN_DIR/<UTC>/ : bench.log and bench.json (an ARG --output overrides the default).
+Refuses:  a checkout without the script (pull a branch that has it, or sync it in); a missing image;
+          a running campaign.
+Takes:    as long as the script; no limit of its own.
+Container: named gpu-qp-bench-<UTC>; if this command is interrupted (^C, kill) it stops and removes it, and
+          gpu-qp reap clears what a SIGKILL or a lost connection left behind.
+Exit:     the script's exit status.
+Next:     gpu-qp log bench
+EOF
+      ;;
+    matrix) cat <<EOF
+$(syn matrix)
+$(detached matrix "hours for all $(matrix_total) cases, minutes for one group")
+
+The phase-02 validation matrix: every case of $MATRIX_CASES is one container run (600 s
+limit) of the solver on H2, LiH, BeH2 or NH3. Meant for a quiet host; the cases use the GPU.
+  --group NAME  only that group (repeatable): opt-fast opt-gpu opt-shots sim noise init budget io repro
+                scale errors doc-example
+  --only ID     only that case (repeatable; a union with --group)
+  --list        print the selected cases (id, group, molecule, size, expectation) on STDERR and run
+                nothing; allowed during a campaign
+  --force       start although containers of an earlier command are still running
+Verdict per case: pass (every expectation met), fail, env (a host limit: IBM Quantum connection failed,
+Invalid combination of simulation method and device, KafkaProducerError, a missing pdftotext, a needed case that
+did not pass), info (the row has no expectation: outcome recorded only).
+The case file $MATRIX_CASES holds $(matrix_total) cases, one row each, tab separated:
+  id group molecule args expect_exit expect_substr est_s note        (est_s: seconds; note: for the reader)
+  expect_file expect_file_grep needs expect_energy                   (optional; a row may stop after any column)
+  expect_exit / expect_substr   the exit code, and text of the log (! in front: must not occur)
+  expect_file       a glob relative to the case's work dir $GEN_DIR/matrix-<UTC>/<id>/ (gen/x is x there, run_configs/
+                    is run_configs/); the case fails if nothing matches
+  expect_file_grep  a fixed string that must occur in a matched file (! in front: must not); a PDF is read with
+                    pdftotext (apt: poppler-utils), without it the verdict is env
+  needs             an earlier case id: it runs first, also under --only; its run_configs/*.json is copied into this
+                    case and @CFG@ in args becomes its path in the container (a --dump, then a --load)
+  expect_energy     VALUE+-TOL checked against the last 'Best energy: X Ha' line of the log (the electronic energy);
+                    total:VALUE+-TOL against the last 'Total energy (electronic + nuclear repulsion): X Ha' line
+The matrix stops after the first case when the host cannot create the container at all (it would fail every case).
+Leftovers: it refuses to start while containers of an earlier matrix, run or bench are still running (they distort
+every timing) and lists them with their age; stop them with gpu-qp reap, or add --force to go on.
+Container: one per case, named gpu-qp-case-matrix-<UTC>-<id>. A case that hits its limit, or a matrix that is
+          interrupted, has its container stopped and removed by the runner (checked afterwards, a warning in the case
+          log otherwise).
+Environment: GPU_QP_CASE_TIMEOUT=SECONDS replaces the 600 s limit of a case (to test the timeout path, e.g.
+          GPU_QP_CASE_TIMEOUT=20 gpu-qp matrix --only ex-exa-151: exit 124, verdict fail, no container left).
+Changes:  only $GEN_DIR/matrix-<UTC>/ : <id>.log per case, <id>/ (its work dir: gen outputs, run_configs/) and
+          summary.tsv (id, group, exit, secs, verdict, decisive line).
+Duration: all cases about 2 h or more (the case file's est_s column has the estimate per case: --list); the
+          opt-fast group about 15 s a case.
+Exit:     0 no case failed; 1 a case failed or the selection failed; 2 unknown group or case, wrong usage.
+Next:     the summary table and 'failing: ID...' at the end; read $GEN_DIR/matrix-<UTC>/<ID>.log
+e.g.      gpu-qp matrix --only opt-fast-lbfgsb
+EOF
+      ;;
+    scan) cat <<EOF
+$(syn scan)
+
+Scans IMAGE (default $IMAGE) with Trivy ($TRIVY_IMAGE), filtered as CI uploads it: HIGH and
+CRITICAL with a fix available, minus the checkout's .trivyignore. Prints a summary by severity, source
+and package.
+  --all  every severity, fixed or not, no ignore file
+Changes:  writes $LOG_DIR/scan-<UTC>.json; pulls the Trivy image and its vulnerability cache
+          (under $STACK_HOME/.cache/trivy) on first use. Trivy exports the image into Docker's data
+          root, so the command refuses when the free space there is smaller than the image.
+Refuses:  an image that is not present; a running campaign.
+Takes:    minutes; the first scan of a day also downloads the database.
+Container: named gpu-qp-scan-<pid>; if this command is interrupted (^C, kill) it stops and removes it, and
+          gpu-qp reap clears what a SIGKILL or a lost connection left behind.
+Exit:     0 scanned, whether or not it found anything; 1 Trivy failed or the disk is short; 2 wrong usage.
+EOF
+      ;;
+    test) cat <<EOF
+$(syn test)
+$(detached test "minutes (the first call also builds the dev image, 5 to 15 min)")
+
+Runs the project's own test suite, python -m pytest, on the synced checkout ($SOURCE), so a change is tried
+here without a build. The checkout is copied (tracked and untracked files that are not ignored, plus .git; never
+.env) to $STACK_HOME/work/run-XXXXXX and the copy is removed afterwards: nothing is written into the
+checkout, so 'gpu-qp build' sees no change.
+Default: Python 3.12 and the project's locked dependencies in the image $DEV_IMAGE (CPU Aer from PyPI), the
+project's pytest defaults from pyproject.toml plus -n JOBS and -m "not integration and not slow", unless your
+PYTEST-ARGS carry their own -n or -m.
+  --image         use the Python and libraries of the built $IMAGE instead (the released dependency set; CPU only,
+                  no Java, so the Spark tests skip) and add only the test tools from the dev image
+  --jobs N        xdist workers and CPU cores (default $TEST_JOBS of this host's 6)
+  --rebuild-env   rebuild the dev image without its cache, then test
+  --              everything after it goes to pytest, e.g.  gpu-qp test -- tests/solvers -x -k energy
+The dev image: built by the first call from pdm.lock (hashes checked), about 5 to 15 min and 3 GiB, kept as
+$DEV_IMAGE; rebuilt only when pdm.lock, the Python base ($DEV_BASE), pdm $DEV_PDM or the role's recipe
+change. Its build log: gpu-qp log env.
+Changes:  the image $DEV_IMAGE; logs in $LOG_DIR; scratch in $STACK_HOME/work and $STACK_HOME/dev-env.
+          The images and files the campaigns use are not touched. gpu-qp fingerprint ignores the dev image.
+Refuses:  while a campaign holds the lock; a checkout without pdm.lock; with --image a missing image.
+Output:   pytest's own output, then 'tests 1238 passed 0 failed in 4m12s - log: PATH'. The full output is in
+          $LOG_DIR/test-<UTC>.log, test-latest.log is the newest (gpu-qp log test).
+Duration: minutes; the first call builds the dev image first.
+Container: named gpu-qp-dev-run-XXXXXX-N; if this command is interrupted (^C, kill) it stops and removes it, and
+          gpu-qp reap clears what a SIGKILL or a lost connection left behind.
+          (the docker build of the dev image is no container: if its client dies the daemon cancels it)
+Exit:     0 all passed; 1 a test failed, or pytest or the build broke; 2 wrong usage.
+Next:     gpu-qp gate for the full gate
+e.g.      gpu-qp test -- tests/solvers -x
+EOF
+      ;;
+    gate) cat <<EOF
+$(syn gate)
+$(detached gate "about 10 min once the dev image exists")
+
+The project's quality gate, one step after another, on a copy of the checkout in the dev image (see 'gpu-qp help
+test' for the image and the copy): ruff check, ruff format --check, mypy on quantum_pipeline/, the default test
+run, and 'mkdocs build --strict' into a scratch directory (it fetches fonts and external assets, so it needs
+the network). Every step runs, even after a failure.
+Prints one line per step, then a verdict line:
+  ruff ok (6s)   format ok (2s)   mypy ok (70s)   tests 1238 passed 0 failed in 4m12s   docs ok (95s)
+  gate ok (352s) - log: PATH          or          gate FAILED at STEP (352s) - log: PATH
+Changes:  as gpu-qp test; the log is $LOG_DIR/gate-<UTC>.log, gate-latest.log is the newest (gpu-qp log gate). The
+          log holds every step's full output and ends with a "==== summary ====" block of the lines above.
+Refuses:  while a campaign holds the lock; a checkout without pdm.lock.
+Duration: about 10 min once the dev image exists.
+Container: named gpu-qp-dev-run-XXXXXX-N; if this command is interrupted (^C, kill) it stops and removes it, and
+          gpu-qp reap clears what a SIGKILL or a lost connection left behind.
+Exit:     0 every step passed; 1 a step failed (the first one is named); 2 wrong usage.
+Next:     read the failing step in the log: gpu-qp log gate -n 60
+EOF
+      ;;
+    py) cat <<EOF
+$(syn py)
+
+Runs a Python script inside the built image $IMAGE with the checkout's quantum_pipeline importable (the
+checkout is mounted read-only and comes first on the path, so a synced change needs no rebuild; print
+quantum_pipeline.__file__ to see that it says /src/...). It replaces hand-written 'docker run' calls here.
+  FILE   a path on the host; '-' or nothing: the script on stdin, e.g. from the workstation
+         ssh gpu 'gpu-qp py -' < script.py
+  --gpu  pass the GPUs through (--gpus all)
+The script runs as you, in /out, which is $GEN_DIR/py-<UTC>/ : files it writes there (or relatively) stay, and
+the directory is removed when empty. Everything else in the container is gone at the end. The image has no pip.
+Changes:  only $GEN_DIR/py-<UTC>/ ; the checkout is read-only.
+Refuses:  a missing image or checkout; a terminal as stdin; while a campaign holds the lock.
+Takes:    as long as the script.
+Container: named gpu-qp-py-<pid>; if this command is interrupted (^C, kill) it stops and removes it, and
+          gpu-qp reap clears what a SIGKILL or a lost connection left behind.
+Exit:     the script's exit code; 2 wrong usage.
+e.g.      echo 'import quantum_pipeline, qiskit_aer; print(quantum_pipeline.__file__, qiskit_aer.__version__)' | ssh gpu 'gpu-qp py -'
+EOF
+      ;;
+    wait) cat <<EOF
+$(syn wait)
+
+The progress of the last --detach job of that kind, in one line, so nobody needs pgrep or a sleep loop:
+  build: running since 2026-12-16T09:01:12Z (4m10s), last log line: #12 [builder 6/9] RUN pip install ...
+  build: finished ok in 5m02s - log: $LOG_DIR/build-20261216T090112Z.log
+  build: FAILED (exit 1) after 2m11s, last log line: ...  - log: ...
+It waits until the job ends or --for SECONDS pass (default 100, below the 2 min a tool call lasts; 0 only reports).
+Records:  $JOBS/<kind>.{out,pid,start,rc}; 'gpu-qp log KIND' shows the job's own log.
+Changes:  nothing; allowed during a campaign.
+Exit:     0 the job finished ok; 1 it failed or died (killed, host restarted); 3 still running; 2 no job of that kind
+          on record, or wrong usage.
+Next:     when it exits 3, run it again; when 1, gpu-qp log KIND -n 60
+e.g.      gpu-qp build --detach ; gpu-qp wait build
+EOF
+      ;;
+    reap) cat <<EOF
+$(syn reap)
+
+Stops what an earlier gpu-qp command left running: first the detached jobs (build, matrix, test, gate: their whole
+process group), then every container this tool started, by name: gpu-qp-case-*, gpu-qp-run-*, gpu-qp-bench-*,
+gpu-qp-py-*, gpu-qp-check-*, gpu-qp-dev-*, gpu-qp-scan-* and the unnamed gpu-qp-quantum-pipeline-gpu-run-* of older
+versions. Containers of a benchmark campaign (ml-*), the ML stack, the exporter and anyone else's are not touched.
+Why: a docker client that is killed or times out leaves its container running (it burned 1.6 cores for hours and
+doubled the timings of a matrix); the commands stop their own container when they can, this is the safety net.
+Changes:  stops and removes containers and detached job processes of this tool. Nothing in gen/ or logs/.
+Exit:     0 nothing of this tool runs any more; 1 a container could not be removed; 2 wrong usage.
+Next:     gpu-qp info
+EOF
+      ;;
+    info) cat <<EOF
+$(syn info)
+
+One screen on what this host is on: kernel, uptime, free disk, GPUs and driver; the checkout (branch,
+describe, patched or not, uncommitted files); the image (id, build date, whether it matches the checkout);
+whether a campaign holds the host; any container of this tool that is still running, with its age (a leftover
+slows everything: gpu-qp reap); the newest build log and run directory; and for test, gate, build and matrix the
+newest run of that kind (a later foreground run replaces the line of an older detached job).
+Changes:  nothing; allowed during a campaign.
+Takes:    1 s.
+Exit:     0 always, even when a part is missing (it says so); 2 wrong usage.
+Next:     the 'next:' line it prints
+EOF
+      ;;
+    log) cat <<EOF
+$(syn log)
+
+The tail of the newest log of that kind (default build), after one header line with the path, age,
+and whether it is still running:
+  build    $LOG_DIR/build-latest.log
+  test     $LOG_DIR/test-latest.log      (gpu-qp test)
+  gate     $LOG_DIR/gate-latest.log      (gpu-qp gate)
+  env      $LOG_DIR/devenv-latest.log    (the dev image build of gpu-qp test)
+  run      the newest $GEN_DIR/<UTC>/run.log, with the exit status of run.json
+  bench    the newest $GEN_DIR/<UTC>/bench.log
+  matrix   the newest $GEN_DIR/matrix-<UTC>/summary.tsv
+  -n LINES lines to show (default 20)
+Changes:  nothing; allowed during a campaign. (Campaign logs: gpu-qp status.)
+Exit:     0 shown; 1 no such log yet; 2 wrong usage.
+e.g.      gpu-qp log build -n 5
+EOF
+      ;;
+    help) cat <<EOF
+$(syn help)
+
+Without COMMAND: the short index. With one: the full text of that command, the same as 'gpu-qp COMMAND -h'.
+Exit:     0; 2 for a name that is not a command.
+EOF
+      ;;
+    status) cat <<EOF
+$(syn status)
+
+The active run: the one holding the bench lock, else the run bench/current points at; --run NAME picks
+another. Prints host and GPU load, processes, per-phase progress, the newest errors and the
+remaining-time estimate. 'no runs' is not an error.
+Changes:  nothing; allowed during a campaign. The --pipe, --airflow, --iceberg, --monitor and --batch
+          sections probe the ML stack (docker exec, compose ps) and are off by default.
+Exit:     0 whenever the arguments are valid; 2 unknown option or run name.
+$(bash "$LIB/status.sh" --help 2>/dev/null | sed -n '/^(default:/,$p')
+EOF
+      ;;
+    start) cat <<EOF
+$(syn start)
+
+Starts run NAME in the background (the thesis benchmark), or resumes it: done cells are skipped. Phases
+are required the first time and stored; a resume takes them from the run (--phases narrows them).
+Run it as the bench owner. Order: take the bench lock, 'docker start' any stopped container of the ML
+stack (never compose up; waits up to 120 s each for healthy), run the preflight, snapshot the helper
+directory into the run, launch the supervisor.
+  --check               only the preflight, one 'ok|FAIL  check  detail' line each; no lock, no change
+  --upgrade-lib         replace the run's helper snapshot with the installed one (logged)
+  --allow-host-change   accept a changed kernel, driver, nvidia-ctk or Docker: logged in supervise.log
+                        and <run>/host.changes; the new signature becomes the run's record
+  --phases "P1 P2"      on a resume, run only these phases (the first list stays in <run>/phases.orig)
+Changes:  $BENCH_ROOT/<run>/ (run tree), bench/.lock, bench/.active, bench/current; stack containers.
+Refuses:  a done, closed or legacy run; a second run while one holds the lock; a failed preflight (lists
+          the FAIL rows; --check lists all rows); an unknown phase.
+Output:   <run>/supervise.log and supervise.out; follow with gpu-qp status.
+Takes:    returns within seconds; the run lasts hours to days.
+Exit:     0 started (or preflight all ok); 1 refused or preflight failed; 2 wrong usage.
+Next:     gpu-qp status
+e.g.      gpu-qp start --check        then        gpu-qp start --run c3 C2 C2H
+EOF
+      ;;
+    stop) cat <<EOF
+$(syn stop)
+
+Ends a run. Without --now it is graceful: the cell in flight finishes (hours), no new cell starts, the
+run ends STOPPED. --now kills the run and its cell containers; that cell restarts from the beginning on
+resume.
+  --run NAME   default: the run holding the lock
+  --by TIME    the one power-off cap of the host (anything 'date -d' reads, in the future): stops the
+               running run gracefully now and arms a detached sleeper that, at TIME, kills the resume
+               waiters and runs stop --now on the run holding the lock; status shows 'stop by'
+  --cancel     drops the cap, the waiters and the running run's stop request
+Changes:  the run's stop.request and supervise.done; processes and containers of the run (--now);
+          bench/stop.by (--by). Destroys the work of the cell in flight with --now.
+Refuses:  a run that is not running; --now, --by and --cancel together; --by/--cancel with --run.
+Exit:     0 done; 1 refused or a process would not die; 2 wrong usage.
+Next:     gpu-qp status ; later gpu-qp resume
+e.g.      gpu-qp stop --by "fri 20:30"      before the power-off
+EOF
+      ;;
+    resume) cat <<EOF
+$(syn resume)
+
+Starts again what a power-off or a stop left unfinished: every STOPPED, ORPHANED or INCOMPLETE run with
+cells left, oldest first, one after another. Each starts only when the one before ended DONE or FAILED,
+any other end stops the chain. With --run, only that run, in any ended state. Done cells are skipped.
+A run whose supervisor is alive is never touched. An ORPHANED run (lanes alive, supervisor gone) is
+stopped with stop --now first.
+Prints one 'run' row per run (name, state, cells left, what happens) and one 'cell' row per cell left.
+  --phases P   with --run: only these phases of the run
+  --allow-host-change   passed to start
+  --dry-run    print the rows and the stack containers start would restart; change nothing
+Changes:  as start, for every queued run; detached waiters for the queued ones (stop --cancel drops them).
+Refuses:  while a stop --by cap is armed (gpu-qp stop --cancel), while runs are queued, while something
+          else holds the lock, while another resume runs.
+Exit:     0 started or nothing to resume; 1 refused; 2 wrong usage.
+Next:     gpu-qp status
+e.g.      gpu-qp resume --dry-run     then     gpu-qp resume
+EOF
+      ;;
+    close) cat <<EOF
+$(syn close)
+
+Gives an abandoned run (stopped, cut off, failed, blocked) the final state CLOSED: resume, start and the
+kernel pin guard skip it from then on. The run's data is not touched.
+Changes:  <run>/supervise.done and supervise.log. Not reversible by the tool.
+Refuses:  a run in progress (gpu-qp stop --now --run NAME first); a DONE or CLOSED run; a legacy run
+          (the pilot).
+Exit:     0 closed; 1 refused; 2 wrong usage or unknown run.
+Next:     gpu-qp runs
+EOF
+      ;;
+    runs) cat <<EOF
+$(syn runs)
+
+One tab-separated line per run: NAME STATE DONE EXPECTED CURRENT NOTE. NAME limits it to one run.
+States: RUNNING ORPHANED DONE FAILED BLOCKED STOPPED CLOSED INCOMPLETE. CURRENT is * for the run bench/current
+points at; NOTE says 'stalled Nm' when the newest cell log is older than 30 min.
+Changes:  nothing; allowed during a campaign.
+Exit:     0 listed; 2 unknown run name or wrong usage.
+e.g.      gpu-qp runs c2h
+EOF
+      ;;
+    fetch) cat <<EOF
+$(syn fetch)
+
+The run as a tar.gz on STDOUT: its code, tables and driver logs; --full adds the cell directories. The
+stream is binary: redirect it or pipe it to tar, never to a terminal.
+Changes:  nothing on the host; allowed during a campaign (a file that changes while read is tolerated).
+Takes:    seconds; minutes with --full on a large run.
+Exit:     0 sent; 1 tar failed; 2 unknown run or wrong usage.
+e.g.      ssh gpu 'gpu-qp fetch --run final' | tar xzf -
+          ssh gpu 'gpu-qp fetch --run c2 --full' > c2.tar.gz
+EOF
+      ;;
+    fingerprint) cat <<EOF
+$(syn fingerprint)
+
+A read-only digest of the benchmark environment (checkout, images, containers, volumes, networks, gpu-qp
+files, run trees, host): one line per section with a 16-hex hash, then 'FINGERPRINT <hash>'. Side
+stacks (project qpside-*) are left out. Take one before and one after any test and diff them: a test
+must change nothing.
+Changes:  nothing (the checkout's .git/index is not touched).
+Takes:    a few seconds.
+Exit:     0; 2 wrong usage.
+e.g.      gpu-qp fingerprint > /tmp/before ; ... ; gpu-qp fingerprint | diff /tmp/before -
+EOF
+      ;;
+    side) cat <<EOF
+$(syn side)
+
+Is the checkout DIR safe to bring up beside the benchmark stack? Renders its compose config as project
+qpside-<name of DIR> with DIR/compose/side.override.yml and prints one FAIL line per problem, else OK:
+a campaign running (the lock is held); a bind mount under ~/gpu-qp outside DIR; a network_mode that is not a
+qpside container's; a volume or network name the bench stack uses; a Docker socket mount; a build of a
+protected image; the bench S3_ENDPOINT or R2_* values; too little free disk. Bring the stack up by hand
+with -p qpside-<name>. Never run 'gpu-qp build' for a side checkout: it always tags $IMAGE.
+Changes:  nothing.
+Exit:     0 OK; 1 at least one FAIL, or DIR missing; 2 wrong usage.
+e.g.      gpu-qp side check ~/qp-side/qp-2.6
+EOF
+      ;;
+  esac
+}
+
+# detached KIND DURATION: the lines every long command's help opens with.
+detached() {
+  echo "Takes $2. A tool call is cut off at 2 min, so start it detached, then ask for its progress:"
+  echo "  gpu-qp $1 --detach       returns at once; prints the log and the next command"
+  echo "  gpu-qp wait $1           waits up to 100 s; exit 0 finished ok, 1 failed, 3 still running (call it again)"
+}
+
+# Print the lock-refusal text of a develop command, naming the run, since when, how to look and how to override.
+refuse_text() {
+  local holder=$1 since=""
+  if [ "$holder" != "unknown run" ] && [ -r "$BENCH_ROOT/$holder/supervise.log" ]; then
+    since="$(sed -n 's/^\[supervise\] start \([^ ]*\) .*/\1/p;T;q' "$BENCH_ROOT/$holder/supervise.log" 2>/dev/null)"
+  fi
+  echo "[FAIL] benchmark run in progress ($holder${since:+, since $since}); gpu-qp $command is refused: it would disturb the run"
+  echo "       look:     gpu-qp status --run $holder        (all runs: gpu-qp runs)"
+  echo "       wait:     the run ends DONE or FAILED; gpu-qp stop --run $holder ends it after the cell in flight"
+  echo "       override: GPU_QP_IGNORE_RUN=1 gpu-qp $command   (moves the run's timings; for pull, patch, sync and build it also"
+  echo "                 changes the code and image the next cell uses, so do not)"
 }
 
 die() {
@@ -241,9 +637,46 @@ die() {
   exit 1
 }
 
+# bad_usage MESSAGE: a wrong call. Names the usage line of the current command; exit 2.
 bad_usage() {
   echo "gpu-qp: $*" >&2
-  echo "Run 'gpu-qp help' for usage." >&2
+  if [ -n "${command:-}" ] && case " $COMMANDS " in *" $command "*) true ;; *) false ;; esac; then
+    syn "$command" | sed 's/^/usage: /' >&2
+    echo "full text: gpu-qp help $command" >&2
+  else
+    echo "Run 'gpu-qp help' for the command list." >&2
+  fi
+  exit 2
+}
+
+# closest WORD CANDIDATE...: the candidate WORD starts or most resembles, else nothing (the lib owns the matcher).
+closest() {
+  bash "$LIB/cli.sh" _closest "$@" 2>/dev/null || true
+}
+
+# bad_flag ARG: an unknown option of the current command, with the closest option it has.
+bad_flag() {
+  local hint
+  # shellcheck disable=SC2046  # one word per option
+  hint="$(closest "$1" $(syn "$command" | sed 's/gpu-qp//' | grep -o -- '--\?[a-z][a-z-]*' | sort -u))"
+  bad_usage "$command: unknown argument $1${hint:+ (did you mean $hint?)}"
+}
+
+# unknown_command WORD: exit 2 naming the nearest command.
+unknown_command() {
+  local hint
+  # shellcheck disable=SC2086  # one word per command
+  case "$1" in
+    ls|list|ps) hint=runs ;;
+    logs|tail) hint=log ;;
+    where|state|whoami|version) hint=info ;;
+    test|smoke) hint=check ;;
+    kill|abort) hint=stop ;;
+    update) hint=pull ;;
+    *) hint="$(closest "$1" $COMMANDS)" ;;
+  esac
+  echo "gpu-qp: unknown command: $1${hint:+ (did you mean: gpu-qp $hint?)}" >&2
+  echo "Run 'gpu-qp help' for the command list." >&2
   exit 2
 }
 
@@ -286,7 +719,8 @@ refuse_while_running() {
     echo "benchmark run in progress ($holder); going on (GPU_QP_IGNORE_RUN=1)" >&2
     return 0
   fi
-  die "benchmark run in progress ($holder); GPU_QP_IGNORE_RUN=1 to override"
+  refuse_text "$holder" >&2
+  exit 1
 }
 
 # rc 0 for the read-only forms the guard lets through: -h/--help, matrix --list, sync --check.
@@ -299,12 +733,13 @@ read_only_call() {
 }
 
 require_checkout() {
-  [ -d "$SOURCE/.git" ] || die "no git checkout at $SOURCE - deploy the role first"
+  [ -d "$SOURCE/.git" ] || die "no git checkout at $SOURCE - deploy the role first (the deploy clones it once)"
 }
 
 require_image() {
   docker image inspect "$IMAGE" >/dev/null 2>&1 \
-    || die "image $IMAGE is not present - run: gpu-qp build"
+    || die "image $IMAGE is not present - run: gpu-qp build   (after gpu-qp pull, or ship.sh from the workstation)"
+  warn_stale_image
 }
 
 # The revision `build` fingerprints: HEAD, plus +patched-<hash> while a patch is applied.
@@ -322,14 +757,13 @@ cmd_patch() {
   local reset=false
   while [ $# -gt 0 ]; do
     case "$1" in
-      -h|--help) usage; exit 0 ;;
       --reset) reset=true ;;
-      *) bad_usage "patch: unknown argument $1" ;;
+      *) bad_flag "$1" ;;
     esac
     shift
   done
   require_checkout
-  [ ! -t 0 ] || die "patch reads a unified diff from stdin - pipe one in (see: gpu-qp help)"
+  [ ! -t 0 ] || bad_usage "patch reads a unified diff from stdin - pipe one in (see: gpu-qp help patch)"
 
   local diff
   diff="$(mktemp)"
@@ -360,9 +794,8 @@ cmd_pull() {
   local reset=false branch=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      -h|--help) usage; exit 0 ;;
       --reset) reset=true ;;
-      -*) bad_usage "pull: unknown option $1" ;;
+      -*) bad_flag "$1" ;;
       *) [ -z "$branch" ] || bad_usage "pull: one branch at most"; branch="$1" ;;
     esac
     shift
@@ -406,15 +839,14 @@ cmd_sync() {
   local check=false build=false
   while [ $# -gt 0 ]; do
     case "$1" in
-      -h|--help) usage; exit 0 ;;
       --check) check=true ;;
       --build) build=true ;;
-      *) bad_usage "sync: unknown argument $1" ;;
+      *) bad_flag "$1" ;;
     esac
     shift
   done
   require_checkout
-  [ ! -t 0 ] || die "sync reads a bundle from stdin - pipe one in (scripts/gpu-qp/ship.sh on the workstation)"
+  [ ! -t 0 ] || bad_usage "sync reads a bundle from stdin - from the workstation repo run: bash ~/code/cloud/scripts/gpu-qp/ship.sh"
 
   local bundle diff header
   bundle="$(mktemp)"; diff="$(mktemp)"
@@ -484,9 +916,8 @@ cmd_build() {
   local force=false
   while [ $# -gt 0 ]; do
     case "$1" in
-      -h|--help) usage; exit 0 ;;
       --force) force=true ;;
-      *) bad_usage "build: unknown argument $1" ;;
+      *) bad_flag "$1" ;;
     esac
     shift
   done
@@ -531,11 +962,7 @@ cmd_build() {
 }
 
 cmd_check() {
-  case "${1:-}" in
-    -h|--help) usage; exit 0 ;;
-    "") ;;
-    *) bad_usage "check takes no arguments" ;;
-  esac
+  [ $# -eq 0 ] || bad_usage "check takes no arguments"
   require_image
 
   echo "== gpu-qp check =="
@@ -544,7 +971,8 @@ cmd_check() {
   echo "-- host GPU --"
   nvidia-smi --query-gpu=index,name,driver_version,compute_cap --format=csv,noheader | sed 's/^/  /'
   echo "-- container --"
-  docker compose -f "$COMPOSE_FILE" run --rm -T --entrypoint bash "$SERVICE" -s <<'INNER'
+  guard_signals "gpu-qp-check-$$"
+  docker compose -f "$COMPOSE_FILE" run --rm -T --name "gpu-qp-check-$$" --entrypoint bash "$SERVICE" -s <<'INNER'
 set -euo pipefail
 
 python - <<'PY'
@@ -585,9 +1013,6 @@ INNER
 }
 
 cmd_run() {
-  case "${1:-}" in
-    -h|--help) usage; exit 0 ;;
-  esac
   require_image
 
   local cpu=false have_optimizer=false args=() arg
@@ -611,8 +1036,9 @@ cmd_run() {
   # matplotlib cache point at /tmp because that user has no home in the image.
   # The solver writes gen/ and run_configs/ relative to its root-owned working
   # directory, so both are mounted from the run directory.
+  guard_signals "gpu-qp-run-$run_id"
   set +e
-  docker compose -f "$COMPOSE_FILE" run --rm -T \
+  docker compose -f "$COMPOSE_FILE" run --rm -T --name "gpu-qp-run-$run_id" \
     --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib \
     -v "$run_dir:/usr/src/quantum_pipeline/gen" \
@@ -653,9 +1079,6 @@ PY
 }
 
 cmd_bench() {
-  case "${1:-}" in
-    -h|--help) usage; exit 0 ;;
-  esac
   require_checkout
   [ -f "$SOURCE/$BENCH_SCRIPT" ] \
     || die "no $BENCH_SCRIPT in $SOURCE - gpu-qp pull a branch that has it, or gpu-qp patch it in"
@@ -675,8 +1098,9 @@ cmd_bench() {
   if [ -f "$STACK_HOME/data/molecules.json" ] && [ -f "$SOURCE/data/molecules.json" ]; then
     mounts=(-v "$STACK_HOME/data/molecules.json:$CONTAINER_ROOT/data/molecules.json:ro")
   fi
+  guard_signals "gpu-qp-bench-$run_id"
   set +e
-  docker compose -f "$COMPOSE_FILE" run --rm -T \
+  docker compose -f "$COMPOSE_FILE" run --rm -T --name "gpu-qp-bench-$run_id" \
     --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib \
     -v "$run_dir:$CONTAINER_ROOT/gen" \
@@ -694,11 +1118,77 @@ cmd_bench() {
   return "$status"
 }
 
+# matrix_total: how many cases the case file holds (every line but the header).
+matrix_total() {
+  if [ -f "$MATRIX_CASES" ]; then echo $(($(grep -c . "$MATRIX_CASES") - 1)); else echo 0; fi
+}
+
+# matrix_check LOG WORK FILE GREP ENERGY: the optional checks of a case that ran. Prints two lines: ok, fail or env,
+# and the reason. FILE is a glob relative to the case work dir (a leading gen/ is dropped: the container's gen/ is the
+# work dir itself); GREP is a fixed string that must occur in a matched file (! in front: must not); ENERGY is
+# VALUE+-TOL checked against the last 'Best energy: X Ha' line of LOG (electronic energy), or total:VALUE+-TOL against
+# the last 'Total energy (electronic + nuclear repulsion): X Ha' line.
+matrix_check() {
+  python3 - "$@" <<'PY'
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+log, work, pattern, needle, energy = sys.argv[1:6]
+
+
+def finish(status, why=""):
+    print(status)
+    print(why)
+    sys.exit(0)
+
+
+if pattern:
+    files = [f for f in sorted(glob.glob(os.path.join(work, pattern.removeprefix("gen/")))) if os.path.isfile(f)]
+    if not files:
+        finish("fail", f"no file matches {pattern}")
+    if needle:
+        absent = needle.startswith("!")
+        want = needle[1:] if absent else needle
+        texts = []
+        for path in files:
+            if path.lower().endswith(".pdf"):
+                tool = shutil.which("pdftotext")
+                if not tool:
+                    finish("env", "pdftotext is not installed on this host (apt install poppler-utils), so the PDF text was not checked")
+                texts.append(subprocess.run([tool, path, "-"], capture_output=True, text=True, check=False).stdout)
+            else:
+                texts.append(open(path, errors="replace").read())
+        found = any(want in text for text in texts)
+        if absent and found:
+            finish("fail", f"{pattern} contains {want!r}")
+        if not absent and not found:
+            finish("fail", f"{pattern} lacks {want!r}")
+
+if energy:
+    number = r"[-+]?[0-9]*[.]?[0-9]+(?:[eE][-+]?[0-9]+)?"
+    spec = re.fullmatch(rf"(total:)?\s*({number})\s*(?:\+-|\+/-|±)\s*({number})", energy)
+    if not spec:
+        finish("fail", f"expect_energy {energy!r} is not VALUE+-TOL (or total:VALUE+-TOL)")
+    line = r"Total energy \(electronic \+ nuclear repulsion\): " if spec.group(1) else r"Best energy: "
+    found = re.findall(line + "(" + number + ") Ha", open(log, errors="replace").read())
+    if not found:
+        finish("fail", f"no '{line.replace(chr(92), '')}X Ha' line in the log")
+    value, want, tol = float(found[-1]), float(spec.group(2)), float(spec.group(3))
+    if abs(value - want) > tol:
+        finish("fail", f"energy {value:.8f} is not within {tol:g} of {want:.8f}")
+finish("ok")
+PY
+}
+
 cmd_matrix() {
-  local groups=() only=() list=false
+  local groups=() only=() list=false force=false
   while [ $# -gt 0 ]; do
     case "$1" in
-      -h|--help) usage; exit 0 ;;
+      --force) force=true ;;
       --group|--only)
         [ $# -ge 2 ] || bad_usage "matrix: $1 needs a value"
         if [ "$1" = "--group" ]; then groups+=("$2"); else only+=("$2"); fi
@@ -706,7 +1196,7 @@ cmd_matrix() {
       --group=*) groups+=("${1#--group=}") ;;
       --only=*) only+=("${1#--only=}") ;;
       --list) list=true ;;
-      *) bad_usage "matrix: unknown argument $1" ;;
+      *) bad_flag "$1" ;;
     esac
     shift
   done
@@ -714,6 +1204,7 @@ cmd_matrix() {
 
   # Select in Python: a tab-separated read in bash collapses the empty columns.
   # Selected rows come back separated by the unit separator (0x1f), which does not collapse.
+  # A case that needs another one pulls it in first, even when it was not selected.
   local selected
   selected="$(GPU_QP_GROUPS="${groups[*]-}" GPU_QP_ONLY="${only[*]-}" GPU_QP_LIST="$list" \
     python3 - "$MATRIX_CASES" <<'PY'
@@ -721,39 +1212,74 @@ import csv
 import os
 import sys
 
-rows = list(csv.DictReader(open(sys.argv[1]), delimiter="\t"))
+# Columns: the header's, then the optional ones it does not name (a row may stop after any column).
+fields = ("id", "group", "molecule", "args", "expect_exit", "expect_substr",
+          "expect_file", "expect_file_grep", "needs", "expect_energy")
+with open(sys.argv[1], encoding="utf-8", newline="") as handle:
+    table = [line for line in csv.reader(handle, delimiter="\t", quoting=csv.QUOTE_NONE) if line]
+header = table[0] + [name for name in fields[6:] if name not in table[0]]
+all_rows = [dict(zip(header, line + [""] * (len(header) - len(line)))) for line in table[1:]]
 groups = os.environ["GPU_QP_GROUPS"].split()
 only = os.environ["GPU_QP_ONLY"].split()
-known_groups = {row["group"] for row in rows}
-known_ids = {row["id"] for row in rows}
+by_id = {row["id"]: row for row in all_rows}
+known_groups = {row["group"] for row in all_rows}
 for group in groups:
     if group not in known_groups:
-        sys.exit(f"unknown group {group} (known: {' '.join(sorted(known_groups))})")
+        print(f"unknown group {group} (known: {' '.join(sorted(known_groups))})", file=sys.stderr)
+        sys.exit(2)
 for case in only:
-    if case not in known_ids:
-        sys.exit(f"unknown case {case} (see: gpu-qp matrix --list)")
+    if case not in by_id:
+        print(f"unknown case {case} (see: gpu-qp matrix --list)", file=sys.stderr)
+        sys.exit(2)
+for row in all_rows:
+    if row["needs"] and row["needs"] not in by_id:
+        print(f"case {row['id']} needs {row['needs']}, which is not in the case file", file=sys.stderr)
+        sys.exit(2)
+rows = all_rows
 if groups or only:
-    rows = [row for row in rows if row["group"] in groups or row["id"] in only]
+    rows = [row for row in all_rows if row["group"] in groups or row["id"] in only]
+ordered, seen = [], set()
+
+
+def add(row, trail=()):
+    if row["id"] in seen:
+        return
+    if row["id"] in trail:
+        print(f"cases need each other in a loop: {' -> '.join(trail + (row['id'],))}", file=sys.stderr)
+        sys.exit(2)
+    if row["needs"]:
+        add(by_id[row["needs"]], trail + (row["id"],))
+    seen.add(row["id"])
+    ordered.append(row)
+
+
+for row in rows:
+    add(row)
 if os.environ["GPU_QP_LIST"] == "true":
-    for row in rows:
+    for row in ordered:
         want = " ".join(
             part
             for part in (
                 f"exit {row['expect_exit']}" if row["expect_exit"] else "",
                 f"log {row['expect_substr']!r}" if row["expect_substr"] else "",
+                f"file {row['expect_file']}" if row["expect_file"] else "",
+                f"file-has {row['expect_file_grep']!r}" if row["expect_file_grep"] else "",
+                f"energy {row['expect_energy']}" if row["expect_energy"] else "",
+                f"after {row['needs']}" if row["needs"] else "",
             )
             if part
         )
         print(f"{row['id']:34} {row['group']:12} {row['molecule']:5} {row['est_s']:>5}s  {want or 'record only'}", file=sys.stderr)
-    print(f"{len(rows)} cases", file=sys.stderr)
+    pulled = len(ordered) - len(rows)
+    print(f"{len(ordered)} cases (of {len(all_rows)} in the case file{f', {pulled} pulled in by needs' if pulled else ''})", file=sys.stderr)
     sys.exit(0)
-fields = ("id", "group", "molecule", "args", "expect_exit", "expect_substr")
-for row in rows:
+for row in ordered:
     print("\x1f".join(row[field] for field in fields))
 PY
-  )" || die "matrix: case selection failed"
+  )" || { [ $? -ne 2 ] || bad_usage "matrix: no such group or case"; die "matrix: case selection failed"; }
   [ "$list" = false ] || return 0
   [ -n "$selected" ] || die "no cases selected"
+  leftover_guard "$force"
 
   require_checkout
   require_image
@@ -762,52 +1288,80 @@ PY
   local matrix_dir total n=0 started
   matrix_dir="$GEN_DIR/matrix-$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir -p "$matrix_dir"
+  # A signal reaches this trap at once (the runner runs in the background and is waited for), stops the runner and the
+  # containers of this matrix, and exits.
+  local runner_pid=""
+  # shellcheck disable=SC2064  # the matrix directory is fixed now, on purpose
+  trap "[ -z \"\$runner_pid\" ] || kill \"\$runner_pid\" 2>/dev/null; stop_prefix 'gpu-qp-case-$(basename "$matrix_dir")-'; exit 143" INT TERM HUP
   total="$(grep -c '' <<<"$selected")"
   started="$(date +%s)"
   printf 'id\tgroup\texit\tsecs\tverdict\tdecisive\n' >"$matrix_dir/summary.tsv"
-  echo "matrix: $total cases -> $matrix_dir"
+  echo "matrix: $total cases (of $(matrix_total) in the case file) -> $matrix_dir"
 
   # Cases come in on fd 3: the container must not read the loop's stdin.
-  local id group molecule args want_exit want_substr
-  while IFS=$'\x1f' read -r -u 3 id group molecule args want_exit want_substr; do
+  local id group molecule args want_exit want_substr want_file want_grep needs want_energy
+  local -A verdict_of=()
+  while IFS=$'\x1f' read -r -u 3 id group molecule args want_exit want_substr want_file want_grep needs want_energy; do
     n=$((n + 1))
-    local log="$matrix_dir/$id.log" line code secs argv=()
-    read -r -a argv <<<"$args"
-    line="$(bash "$MATRIX_RUNNER" "$log" "$matrix_dir/$id" "$molecule" ${argv[@]+"${argv[@]}"} </dev/null)" \
-      || line="exit=99 secs=0"
-    code="${line#exit=}"; code="${code%% *}"
-    secs="${line##*secs=}"
-
-    local ok=true
-    [ -z "$want_exit" ] || [ "$code" = "$want_exit" ] || ok=false
-    if [ -n "$want_substr" ]; then
-      if [ "${want_substr:0:1}" = "!" ]; then
-        if grep -qF -- "${want_substr:1}" "$log"; then ok=false; fi
-      else
-        grep -qF -- "$want_substr" "$log" || ok=false
-      fi
-    fi
-    [ "$code" != 124 ] && [ "$code" != 99 ] || ok=false
-
-    local verdict
-    if [ "$ok" = true ]; then
-      verdict=pass
-      [ -n "$want_exit$want_substr" ] || verdict=info
-    elif grep -qE 'IBM connection failed|Invalid combination of simulation method and device|KafkaProducerError' "$log"; then
-      verdict=env
+    local log="$matrix_dir/$id.log" work="$matrix_dir/$id" line code secs argv=() verdict decisive=""
+    if [ -n "$needs" ] && { [ "${verdict_of[$needs]:-}" != pass ] || ! compgen -G "$matrix_dir/$needs/run_configs/*.json" >/dev/null; }; then
+      # The case it needs failed or wrote no configuration: report it without running.
+      verdict=env code=- secs=0
+      decisive="needed case $needs did not pass (verdict: ${verdict_of[$needs]:-not run}) or wrote no run_configs/*.json"
+      echo "$decisive" >"$log"
     else
-      verdict=fail
-    fi
+      read -r -a argv <<<"$args"
+      QPCASE_NEEDS_DIR="${needs:+$matrix_dir/$needs}" \
+        bash "$MATRIX_RUNNER" "$log" "$work" "$molecule" ${argv[@]+"${argv[@]}"} </dev/null >"$matrix_dir/.runner-line" &
+      runner_pid=$!
+      if wait "$runner_pid"; then line="$(cat "$matrix_dir/.runner-line")"; else line="exit=99 secs=0"; fi
+      runner_pid=""
+      rm -f "$matrix_dir/.runner-line"
+      code="${line#exit=}"; code="${code%% *}"
+      secs="${line##*secs=}"
 
-    # The first line that explains the outcome: the fast-path line, the energy, or the error.
-    local decisive
-    decisive="$({
-      grep -m1 'Analytic-gradient statevector path' "$log"
-      grep -i -m1 -E 'final energy|minimum energy|best energy|ground.state energy' "$log"
-      grep -m1 -E 'quantum-pipeline: error|^Error|Traceback|Exception' "$log"
-    } 2>/dev/null | cut -c1-200 | head -3 | tr -d '\t\r' | paste -sd '|' || true)"
+      local ok=true
+      [ -z "$want_exit" ] || [ "$code" = "$want_exit" ] || ok=false
+      if [ -n "$want_substr" ]; then
+        if [ "${want_substr:0:1}" = "!" ]; then
+          if grep -qF -- "${want_substr:1}" "$log"; then ok=false; fi
+        else
+          grep -qF -- "$want_substr" "$log" || ok=false
+        fi
+      fi
+      [ "$code" != 124 ] && [ "$code" != 99 ] && [ "$code" != 98 ] || ok=false
+
+      local extra_status=ok extra_why=""
+      if [ "$ok" = true ] && [ -n "$want_file$want_energy" ]; then
+        { read -r extra_status; read -r extra_why; } < <(matrix_check "$log" "$work" "$want_file" "$want_grep" "$want_energy")
+      fi
+
+      if [ "$ok" = true ] && [ "$extra_status" != ok ]; then
+        verdict="$extra_status"
+      elif [ "$ok" = true ]; then
+        verdict=pass
+        [ -n "$want_exit$want_substr$want_file$want_energy" ] || verdict=info
+      elif grep -qE 'IBM Quantum connection failed|IBM connection failed|Invalid combination of simulation method and device|KafkaProducerError' "$log"; then
+        verdict=env
+      else
+        verdict=fail
+      fi
+
+      # The first line that explains the outcome: the fast-path line, the energy, or the error.
+      decisive="$({
+        grep -m1 'Analytic-gradient statevector path' "$log"
+        grep -i -m1 -E 'final energy|minimum energy|best energy|ground.state energy' "$log"
+        grep -m1 -E 'quantum-pipeline: error|^Error|Traceback|Exception' "$log"
+      } 2>/dev/null | cut -c1-200 | head -3 | tr -d '\t\r' | paste -sd '|' || true)"
+      [ -z "$extra_why" ] || decisive="$extra_why|$decisive"
+    fi
+    verdict_of[$id]="$verdict"
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$group" "$code" "$secs" "$verdict" "$decisive" >>"$matrix_dir/summary.tsv"
     printf '[%d/%d] %-34s %-5s exit=%s %ss\n' "$n" "$total" "$id" "$verdict" "$code" "$secs"
+    # A host that cannot create the container fails every case alike: stop after the first and say why.
+    if grep -qE 'OCI runtime create failed|failed to create task for container' "$log" 2>/dev/null; then
+      die "matrix stopped after $n of $total cases: this host cannot create the case container: $(grep -m1 -E 'OCI runtime create failed|failed to create task' "$log" | cut -c1-300) - full log: $log"
+    fi
   done 3<<<"$selected"
 
   echo
@@ -834,9 +1388,8 @@ cmd_scan() {
   local all=false image=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      -h|--help) usage; exit 0 ;;
       --all) all=true ;;
-      -*) bad_usage "scan: unknown option $1" ;;
+      -*) bad_flag "$1" ;;
       *) [ -z "$image" ] || bad_usage "scan: one image at most"; image="$1" ;;
     esac
     shift
@@ -875,7 +1428,8 @@ cmd_scan() {
   # under the stack home, so only the first scan of a day downloads it.
   # --userns=host: the daemon remaps user namespaces, which would make the
   # cache and report directories unwritable for the calling user.
-  docker run --rm --userns=host \
+  guard_signals "gpu-qp-scan-$$"
+  docker run --rm --name "gpu-qp-scan-$$" --userns=host \
     --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" \
     -e HOME=/tmp \
     -v /var/run/docker.sock:/var/run/docker.sock \
@@ -918,16 +1472,586 @@ PY
   echo "report: $LOG_DIR/$name"
 }
 
+# warn_stale_image: a stderr hint when the checkout changed since the image was built.
+warn_stale_image() {
+  [ -d "$SOURCE/.git" ] && [ -f "$FINGERPRINT_FILE" ] || return 0
+  [ "$(cat "$FINGERPRINT_FILE")" = "${BUILD_ARGS[*]} $(source_revision 2>/dev/null)" ] \
+    || echo "[WARN] the checkout changed since $IMAGE was built - run: gpu-qp build   (gpu-qp info shows both)" >&2
+}
+
+# newest_dirs GLOB: the directories of the gen dir that match GLOB, newest first (names start with a UTC stamp).
+newest_dirs() {
+  find "$GEN_DIR" -maxdepth 1 -type d -name "$1" 2>/dev/null | sort -r
+}
+
+# age FILE: minutes since FILE was last written.
+age_min() {
+  echo $(( ($(date +%s) - $(stat -c %Y "$1")) / 60 ))
+}
+
+cmd_info() {
+  [ $# -eq 0 ] || bad_usage "info takes no arguments"
+  local holder img key latest fp="none"
+  echo "host:     $(hostname), up $(uptime -p 2>/dev/null | sed 's/^up //'), kernel $(uname -r), free on /: $(df -h --output=avail / 2>/dev/null | tail -n 1 | tr -d ' ')"
+  echo "gpus:     $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | paste -sd';' - || true)"
+  if [ -d "$SOURCE/.git" ]; then
+    [ ! -e "$PATCH_MARKER" ] || fp="PATCHED ($(cat "$PATCH_MARKER"))"
+    echo "checkout: $SOURCE  $(git_src rev-parse --abbrev-ref HEAD 2>/dev/null)  $(git_src describe --tags --always 2>/dev/null)  patch: $fp  uncommitted files: $(git_src --no-optional-locks status --porcelain 2>/dev/null | wc -l)"
+  else
+    echo "checkout: none at $SOURCE - deploy the role first"
+  fi
+  if img="$(docker image inspect "$IMAGE" --format '{% raw %}{{.Id}} {{.Created}}{% endraw %}' 2>/dev/null)"; then
+    echo "image:    $IMAGE $(echo "$img" | cut -c8-19), built ${img#* }" | cut -c1-110
+    warn_stale_image 2>&1 | sed 's/^\[WARN\] /          STALE: /'
+  else
+    echo "image:    $IMAGE is not present - run: gpu-qp build"
+  fi
+  if [ -f "$SOURCE/pdm.lock" ] && key="$(dev_env_key)"; then
+    if [ "$(docker image inspect "$DEV_IMAGE" --format '{% raw %}{{index .Config.Labels "gpu-qp.env-key"}}{% endraw %}' 2>/dev/null)" = "$key" ]; then
+      echo "dev env:  $DEV_IMAGE is current for this pdm.lock (gpu-qp test, gate)"
+    else
+      echo "dev env:  $DEV_IMAGE is missing or built from another pdm.lock - the next gpu-qp test builds it (5 to 15 min)"
+    fi
+  fi
+  if holder="$(bash "$LIB/cli.sh" holder 2>/dev/null)"; then
+    echo "campaign: lock held by $holder - develop commands are refused; look: gpu-qp status"
+  else
+    echo "campaign: none - the host is free (runs: gpu-qp runs)"
+  fi
+  echo "last build: $(readlink "$LOG_DIR/build-latest.log" 2>/dev/null || echo none)   last run dir: $(newest_dirs '2*Z' | head -n 1)"
+  key="$(owned_containers)"
+  if [ -z "$key" ]; then
+    echo "containers: none of this tool's running"
+  else
+    echo "containers: $(wc -l <<<"$key") of this tool running - $(sed 's/ Up /, up /; s/ (healthy)//' <<<"$key" | paste -sd';' - | cut -c1-200)   stop them: gpu-qp reap"
+  fi
+  for key in $JOB_KINDS; do
+    # the newest run of a kind: the detached job, or a later foreground run whose log is newer
+    latest="$LOG_DIR/$key-latest.log"
+    if [ "$key" != build ] && [ "$key" != matrix ] && [ -f "$latest" ] && { [ ! -f "$JOBS/$key.rc" ] || [ "$latest" -nt "$JOBS/$key.rc" ]; } \
+       && ! { job_alive "$key" && [ ! -e "$JOBS/$key.rc" ]; }; then
+      echo "last $key: $(tail -n 1 "$latest" | cut -c1-130)  ($(age_min "$latest") min ago)"
+    elif [ -e "$JOBS/$key.start" ]; then
+      job_report "$key" | sed 's/^/last detached: /' || true
+    fi
+  done
+}
+
+cmd_log() {
+  local what=build n=20 f="" d
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      build|test|gate|env|run|bench|matrix) what="$1" ;;
+      -n) [ $# -ge 2 ] && [[ $2 =~ ^[0-9]+$ ]] || bad_usage "log: -n needs a number of lines"; n="$2"; shift ;;
+      *) bad_flag "$1" ;;
+    esac
+    shift
+  done
+  case "$what" in
+    build|test|gate) f="$LOG_DIR/$what-latest.log" ;;
+    env) f="$LOG_DIR/devenv-latest.log" ;;
+    matrix) d="$(newest_dirs 'matrix-*' | head -n 1)"; [ -z "$d" ] || f="$d/summary.tsv" ;;
+    *) while read -r d; do [ ! -f "$d/$what.log" ] || { f="$d/$what.log"; break; }; done < <(newest_dirs '2*Z') ;;
+  esac
+  [ -f "$f" ] || die "no $what log yet under ${f:-$GEN_DIR} - it is written by: gpu-qp $what"
+  local state="finished"
+  case "$what" in
+    build|test|gate|env)
+      # shellcheck disable=SC2086  # env stands for the two jobs that build the dev image
+      for k in ${what/env/test gate}; do
+        if job_alive "$k" && [ ! -e "$JOBS/$k.rc" ]; then state="RUNNING"; fi
+      done ;;
+    run) [ -f "$(dirname "$f")/run.json" ] && state="finished, exit $(sed -n 's/.*"exit_status": *\([-0-9]*\).*/\1/p' "$(dirname "$f")/run.json")" || state="RUNNING (no run.json yet)" ;;
+  esac
+  echo "== $f  ($(wc -l <"$f") lines, written $(age_min "$f") min ago, $state)"
+  tail -n "$n" "$f"
+}
+
+cmd_help() {
+  [ $# -le 1 ] || bad_usage "help takes at most one command name"
+  if [ $# -eq 0 ]; then index; return; fi
+  case " $COMMANDS " in
+    *" $1 "*) help_text "$1" ;;
+    *) unknown_command "$1" ;;
+  esac
+}
+
+# --- Development environment: `gpu-qp test`, `gate`, `py` ---------------------------------------
+
+# The recipe of the dev image. Part of the cache key, so a change here rebuilds the image.
+dev_dockerfile() {
+  cat <<'EOF'
+ARG BASE
+FROM ${BASE}
+ARG PDM_VERSION
+ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PDM_CHECK_UPDATE=false PDM_USE_VENV=false PYTHONDONTWRITEBYTECODE=1
+# git: the docs plugin reads the history; a JRE: the Spark job tests (they skip without Java 17+);
+# the -dev libraries: the same list the project's docs workflow installs, for the imaging plugins
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      git build-essential pkg-config default-jre-headless \
+      libcairo2-dev libfreetype-dev libffi-dev libjpeg-dev libpng-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/dev-env
+COPY pyproject.toml pdm.lock README.md LICENSE ./
+# main.txt: runtime and docs groups, in site-packages. dev.txt: the dev group alone, in /opt/testtools, so
+# that `gpu-qp test --image` can add it to the GPU image without its own qiskit-aer (CPU wheel from PyPI).
+RUN pip install "pdm==${PDM_VERSION}" \
+    && pdm export -f requirements -G default -G docs -o main.txt \
+    && pdm export -f requirements --no-default -G dev -o dev.txt \
+    && ! grep -q '^qiskit-aer==' dev.txt \
+    && pip install --require-hashes -r main.txt \
+    && pip install --require-hashes --no-deps --target /opt/testtools -r dev.txt
+# mkdocs-git-revision-date-localized asks git for --diff-filter=r (all but renames). Debian's git 2.47 selects nothing for
+# an exclude-only filter, so the strict docs build warned "has no git logs" for every page; CI's newer git does not.
+RUN printf '%s\n' '#!/bin/sh' 'for a; do shift; case "$a" in --diff-filter=r) a=--diff-filter=ACDMTUXB ;; esac; set -- "$@" "$a"; done' \
+      'exec /usr/bin/git "$@"' >/usr/local/bin/git \
+    && chmod 755 /usr/local/bin/git
+ENV PYTHONPATH=/opt/testtools
+EOF
+}
+
+# The cache key of the dev image: pdm.lock, the Python base, the pdm version and the recipe.
+dev_env_key() {
+  { cat "$SOURCE/pdm.lock"; echo "$DEV_BASE $DEV_PDM"; dev_dockerfile; } | sha256sum | cut -c1-16
+}
+
+# ensure_dev_env [force]: build $DEV_IMAGE unless it carries the current key. Reads the checkout, never writes it.
+ensure_dev_env() {
+  local key built log ctx="$STACK_HOME/dev-env/ctx" f
+  [ -f "$SOURCE/pdm.lock" ] || die "no pdm.lock in $SOURCE - gpu-qp pull or sync a revision of the project"
+  key="$(dev_env_key)"
+  built="$(docker image inspect "$DEV_IMAGE" --format '{% raw %}{{index .Config.Labels "gpu-qp.env-key"}}{% endraw %}' 2>/dev/null || true)"
+  if [ "${1:-}" != force ] && [ "$built" = "$key" ]; then return 0; fi
+  [ "$(df -Pk "$STACK_HOME" | awk 'NR == 2 { print $4 }')" -gt 6291456 ] || die "under 6 GiB free on $STACK_HOME - the dev environment image is about 3 GiB"
+  rm -rf "$ctx"
+  mkdir -p "$ctx" "$LOG_DIR"
+  for f in pyproject.toml pdm.lock README.md LICENSE; do cp "$SOURCE/$f" "$ctx/$f"; done
+  dev_dockerfile >"$ctx/Dockerfile"
+  log="$LOG_DIR/devenv-$(date -u +%Y%m%dT%H%M%SZ).log"
+  ln -sfn "$(basename "$log")" "$LOG_DIR/devenv-latest.log"
+  echo "building $DEV_IMAGE (key $key; the first time takes 5 to 15 min) - log: $log" >&2
+  docker build --progress=plain ${1:+--no-cache} --build-arg "BASE=$DEV_BASE" --build-arg "PDM_VERSION=$DEV_PDM" \
+    --label "gpu-qp.env-key=$key" -t "$DEV_IMAGE" "$ctx" >"$log" 2>&1 \
+    || { tail -n 30 "$log" >&2; die "dev environment build failed - full log: $log"; }
+  echo "[OK] built $DEV_IMAGE (key $key)" >&2
+}
+
+# make_work: WORK, a private copy of the checkout (tracked and untracked files that are not ignored, plus .git;
+# no .env, no secrets), so a test run can write anywhere and the checkout, which `build` fingerprints, stays untouched.
+make_work() {
+  mkdir -p "$STACK_HOME/work"
+  WORK="$(mktemp -d "$STACK_HOME/work/run-XXXXXX")"
+  # the containers of this work copy are named gpu-qp-dev-<its directory>-N: stop them whatever ends the command
+  trap 'stop_prefix "gpu-qp-dev-$(basename "$WORK")-"; rm -rf "$WORK"' EXIT
+  trap 'exit 143' INT TERM HUP
+  { git_src ls-files -z --cached --others --exclude-standard; printf '.git\0'; } \
+    | tar -C "$SOURCE" --null -T - --ignore-failed-read --warning=no-failed-read -cf - | tar -C "$WORK" -xf -
+}
+
+# contain CPUS IMAGE [DOCKER-OPTION...] -- COMMAND...: a throwaway container over $WORK as the calling user.
+# --userns=host as in `run` and `scan` (the daemon remaps user namespaces).
+CONTAIN_N=0
+contain() {
+  local cpus="$1" image="$2"
+  shift 2
+  CONTAIN_N=$((CONTAIN_N + 1))
+  local opts=()
+  while [ "$1" != "--" ]; do opts+=("$1"); shift; done
+  shift
+  docker run --rm --name "gpu-qp-dev-$(basename "$WORK")-$CONTAIN_N" --userns=host --user "$(id -u):$(id -g)" --cpus "$cpus" --memory 16g \
+    -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib -e PYTHONDONTWRITEBYTECODE=1 \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+    -e SPARK_USER=gpuqp -e HADOOP_USER_NAME=gpuqp \
+    -v "$WORK:/work" -w /work ${opts[@]+"${opts[@]}"} "$image" "$@" </dev/null
+}
+
+# test_args JOBS ARG...: the pytest command line: the project's own defaults (pyproject.toml), xdist and the
+# marker filter unless the caller's arguments already choose them.
+TEST_ARGS=()
+test_args() {
+  local jobs="$1" a have_n=false have_m=false
+  shift
+  for a in "$@"; do
+    case "$a" in
+      -n|-n?*|--numprocesses|--numprocesses=*|--dist|--dist=*) have_n=true ;;
+      -m|-m?*|--markexpr|--markexpr=*) have_m=true ;;
+    esac
+  done
+  TEST_ARGS=(python -m pytest)
+  [ "$have_n" = true ] || TEST_ARGS+=(-n "$jobs")
+  [ "$have_m" = true ] || TEST_ARGS+=(-m "not integration and not slow")
+  TEST_ARGS+=("$@")
+}
+
+# run_tests IMAGE-MODE JOBS ARG...: pytest over $WORK, output on stdout; rc 0 passed, 1 failed, 2 wrong usage.
+run_tests() {
+  local mode="$1" jobs="$2" rc tt
+  shift 2
+  test_args "$jobs" "$@"
+  if [ "$mode" = image ]; then
+    tt="$(dev_testtools)" || exit 1
+    # The test tools come last on sys.path (a .pth file), so every library the image has wins over the dev image's copy.
+    contain "$jobs" "$IMAGE" -e PYTHONPATH=/work -v "$tt:/opt/testtools:ro" \
+      -v "$tt/zz-testtools.pth:/opt/venv/lib/python3.12/site-packages/zz-testtools.pth:ro" \
+      --entrypoint "${TEST_ARGS[0]}" -- "${TEST_ARGS[@]:1}" || rc=$?
+  else
+    contain "$jobs" "$DEV_IMAGE" -- "${TEST_ARGS[@]}" || rc=$?
+  fi
+  rc="${rc:-0}"
+  case "$rc" in 0) return 0 ;; 4) return 2 ;; *) return 1 ;; esac
+}
+
+# dev_testtools: the host directory holding the dev image's /opt/testtools for the current key (made once).
+dev_testtools() {
+  local dir
+  dir="$STACK_HOME/dev-env/testtools-$(dev_env_key)"
+  if [ ! -f "$dir/.done" ]; then
+    find "$STACK_HOME/dev-env" -maxdepth 1 -name 'testtools-*' -exec rm -rf {} + 2>/dev/null || true
+    mkdir -p "$dir"
+    docker run --rm --userns=host --user "$(id -u):$(id -g)" -v "$dir:/out" "$DEV_IMAGE" cp -a /opt/testtools/. /out/ >&2 \
+      || die "could not copy /opt/testtools out of $DEV_IMAGE"
+    echo /opt/testtools >"$dir/zz-testtools.pth"
+    touch "$dir/.done"
+  fi
+  echo "$dir"
+}
+
+# test_summary LOGFILE SECONDS: "1238 passed 0 failed in 4m12s" from pytest's last summary line.
+test_summary() {
+  local line passed failed errors
+  line="$(grep -E '^(=+ )?[0-9]+ (passed|failed|error|skipped|deselected)' "$1" | tail -n 1 || true)"
+  if [ -z "$line" ] && grep -q '^no tests ran' "$1"; then echo "0 passed 0 failed (no tests ran)"; return 0; fi
+  [ -n "$line" ] || { echo "no pytest summary line (an extra -q hides it)"; return 0; }
+  passed="$(grep -oE '[0-9]+ passed' <<<"$line" | cut -d' ' -f1)"
+  failed="$(grep -oE '[0-9]+ failed' <<<"$line" | cut -d' ' -f1)"
+  errors="$(grep -oE '[0-9]+ errors?' <<<"$line" | cut -d' ' -f1)"
+  echo "${passed:-0} passed ${failed:-0} failed${errors:+ $errors errors} in $(($2 / 60))m$(($2 % 60))s"
+}
+
+cmd_test() {
+  local mode=dev jobs="$TEST_JOBS" force="" pargs=() log rc=0 started
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --image) mode=image ;;
+      --rebuild-env) force=force ;;
+      --jobs) [ $# -ge 2 ] && [[ $2 =~ ^[1-9][0-9]*$ ]] || bad_usage "test: --jobs needs a number"; jobs="$2"; shift ;;
+      --) shift; pargs=("$@"); break ;;
+      *) bad_flag "$1" ;;
+    esac
+    shift
+  done
+  require_checkout
+  [ "$mode" = dev ] || require_image
+  ensure_dev_env "$force"
+  make_work
+  mkdir -p "$LOG_DIR"
+  log="$LOG_DIR/test-$(date -u +%Y%m%dT%H%M%SZ).log"
+  ln -sfn "$(basename "$log")" "$LOG_DIR/test-latest.log"
+  started="$(date +%s)"
+  echo "tests: $mode environment, $jobs jobs - log: $log" >&2
+  set +e
+  run_tests "$mode" "$jobs" "${pargs[@]+"${pargs[@]}"}" 2>&1 | tee "$log"
+  rc="${PIPESTATUS[0]}"
+  set -e
+  echo "tests $(test_summary "$log" $(($(date +%s) - started))) (exit $rc) - log: $log" | tee -a "$log"
+  return "$rc"
+}
+
+cmd_gate() {
+  local jobs="$TEST_JOBS" log started t0 dur first="" name rc line summary=()
+  [ $# -eq 0 ] || bad_flag "$1"
+  require_checkout
+  ensure_dev_env ""
+  make_work
+  mkdir -p "$LOG_DIR"
+  log="$LOG_DIR/gate-$(date -u +%Y%m%dT%H%M%SZ).log"
+  ln -sfn "$(basename "$log")" "$LOG_DIR/gate-latest.log"
+  : >"$log"
+  started="$(date +%s)"
+  for name in ruff format mypy tests docs; do
+    t0="$(date +%s)"
+    echo "==== $name ====" >>"$log"
+    rc=0
+    case "$name" in
+      ruff) contain 1 "$DEV_IMAGE" -- python -m ruff check --no-cache . >>"$log" 2>&1 || rc=$? ;;
+      format) contain 1 "$DEV_IMAGE" -- python -m ruff format --check --no-cache . >>"$log" 2>&1 || rc=$? ;;
+      mypy) contain 2 "$DEV_IMAGE" -- python -m mypy quantum_pipeline/ >>"$log" 2>&1 || rc=$? ;;
+      tests) run_tests dev "$jobs" >>"$log" 2>&1 || rc=$? ;;
+      docs) contain 2 "$DEV_IMAGE" -- python -m mkdocs build --strict --site-dir /tmp/site >>"$log" 2>&1 || rc=$? ;;
+    esac
+    dur=$(($(date +%s) - t0))
+    if [ "$name" = tests ]; then
+      line="tests $(test_summary <(sed -n '/^==== tests ====$/,$p' "$log") "$dur")"
+      [ "$rc" -eq 0 ] || line="$line - FAILED (rc $rc)"
+    elif [ "$rc" -eq 0 ]; then
+      line="$name ok (${dur}s)"
+    else
+      line="$name FAILED (rc $rc, ${dur}s)"
+    fi
+    [ "$rc" -eq 0 ] || [ -n "$first" ] || first="$name"
+    echo "$line"
+    summary+=("$line")
+  done
+  # the summary lines end the log too, so `gpu-qp log gate` shows the verdict
+  if [ -n "$first" ]; then
+    line="gate FAILED at $first ($(( $(date +%s) - started ))s) - log: $log"
+  else
+    line="gate ok ($(( $(date +%s) - started ))s) - log: $log"
+  fi
+  { echo "==== summary ===="; printf '%s\n' "${summary[@]}" "$line"; } >>"$log"
+  echo "$line"
+  [ -z "$first" ]
+}
+
+cmd_py() {
+  local gpu=() file="" out rc=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --gpu) gpu=(--gpus all) ;;
+      -) file=- ;;
+      -*) bad_flag "$1" ;;
+      *) [ -z "$file" ] || bad_usage "py: one script at most"; file="$1" ;;
+    esac
+    shift
+  done
+  file="${file:--}"
+  if [ "$file" = - ]; then
+    [ ! -t 0 ] || bad_usage "py reads the script from FILE or stdin - e.g. from the workstation: ssh gpu 'gpu-qp py -' < script.py"
+  else
+    [ -r "$file" ] || bad_usage "py: cannot read $file (a path on the host; pipe a local file with: ssh gpu 'gpu-qp py -' < FILE)"
+  fi
+  require_checkout
+  require_image
+  out="$GEN_DIR/py-$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$out"
+  # The checkout's package shadows the one in the image (/src first on the path); the checkout is read-only.
+  [ "$file" = - ] || exec <"$file"
+  guard_signals "gpu-qp-py-$$"
+  docker run --rm -i --name "gpu-qp-py-$$" --userns=host --user "$(id -u):$(id -g)" ${gpu[@]+"${gpu[@]}"} \
+    -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/src \
+    -v "$SOURCE:/src:ro" -v "$out:/out" -w /out --entrypoint python "$IMAGE" - || rc=$?
+  rmdir "$out" 2>/dev/null || echo "files the script wrote to /out: $out" >&2
+  return "$rc"
+}
+
+# --- Containers this tool starts ------------------------------------------------------------------------
+# Killing a docker client (a timeout, ^C, kill of the script) does NOT stop its container, which then runs on
+# and slows everything else. So every container the tool starts gets a name from OWNED_RE and is stopped by name
+# when its client ends abnormally. SIGKILL of the script cannot be trapped: gpu-qp reap stops what is left.
+OWNED_RE='^gpu-qp-(case|run|bench|py|check|dev|scan|quantum-pipeline-gpu-run)-'
+
+# owned_containers: "NAME STATUS..." of every running container the tool started (or an older version started).
+owned_containers() {
+  docker ps --filter "name=$OWNED_RE" --format '{% raw %}{{.Names}} {{.Status}}{% endraw %}' 2>/dev/null || true
+}
+
+# stop_prefix PREFIX: stop (5 s grace) and remove every container whose name starts with PREFIX, running or not.
+stop_prefix() {
+  local ids
+  ids="$(docker ps -aq --filter "name=^$1" 2>/dev/null || true)"
+  [ -z "$ids" ] || {
+    # shellcheck disable=SC2086  # one word per container id
+    docker stop -t 5 $ids >/dev/null 2>&1 || true
+    # shellcheck disable=SC2086
+    docker rm -f $ids >/dev/null 2>&1 || true
+  }
+}
+
+# guard_signals PREFIX: on INT, TERM or HUP stop the containers named PREFIX* and exit 143.
+guard_signals() {
+  # shellcheck disable=SC2064  # PREFIX is fixed now, on purpose
+  trap "stop_prefix '$1'; exit 143" INT TERM HUP
+}
+
+# leftover_guard FORCE: refuse to start while containers of an earlier command still run (they distort every timing).
+leftover_guard() {
+  local list
+  [ "${1:-}" != true ] || return 0
+  list="$(owned_containers)"
+  [ -z "$list" ] || {
+    echo "[FAIL] containers of an earlier gpu-qp command are still running, which slows every case:" >&2
+    # shellcheck disable=SC2001  # indent every line
+    sed 's/^/         /' <<<"$list" >&2
+    echo "       stop them: gpu-qp reap      or start anyway: add --force" >&2
+    exit 1
+  }
+}
+
+cmd_reap() {
+  local kind pid names
+  [ $# -eq 0 ] || bad_usage "reap takes no arguments"
+  for kind in $JOB_KINDS; do
+    if job_alive "$kind" && [ ! -e "$JOBS/$kind.rc" ]; then
+      pid="$(cat "$JOBS/$kind.pid")"
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+      echo "stopped the detached $kind job (process group $pid)"
+    fi
+  done
+  sleep 2
+  names="$(owned_containers | cut -d' ' -f1 | paste -sd' ' -)"
+  if [ -n "$names" ]; then
+    # shellcheck disable=SC2086  # one word per container name
+    docker stop -t 5 $names >/dev/null 2>&1 || true
+    # shellcheck disable=SC2086
+    docker rm -f $names >/dev/null 2>&1 || true
+    echo "stopped and removed: $names"
+  fi
+  [ -z "$(docker ps -aq --filter "name=$OWNED_RE" 2>/dev/null)" ] || die "containers are still present: $(owned_containers | tr '\n' ' ')"
+  echo "[OK] no container of this tool is running"
+}
+
+# --- Detached jobs: `gpu-qp build|matrix|test|gate --detach` and `gpu-qp wait KIND` -------------------
+
+JOBS="$STACK_HOME/jobs"
+JOB_KINDS="build matrix test gate"
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+
+# shortcut: a pid reused after a host restart reads as alive; the .rc file settles every job that ended normally.
+job_alive() {
+  local pid
+  pid="$(cat "$JOBS/$1.pid" 2>/dev/null)" && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+fmt_secs() {
+  echo "$(($1 / 60))m$(($1 % 60))s"
+}
+
+# start_job KIND ARG...: run `gpu-qp KIND ARG...` in the background, outside the caller's session, and record it.
+start_job() {
+  local kind="$1"
+  shift
+  mkdir -p "$JOBS"
+  if job_alive "$kind" && [ ! -e "$JOBS/$kind.rc" ]; then
+    die "a detached $kind is already running - look: gpu-qp wait $kind"
+  fi
+  rm -f "$JOBS/$kind.rc" "$JOBS/$kind.pid"
+  date +%s >"$JOBS/$kind.start"
+  # shellcheck disable=SC2016  # the inner script expands in the new shell, not here
+  setsid nohup bash -c 'echo $$ >"$2.pid"; bash "$1" "${@:3}"; echo $? >"$2.rc.tmp"; mv "$2.rc.tmp" "$2.rc"' \
+    _ "$SELF" "$JOBS/$kind" "$kind" "$@" >"$JOBS/$kind.out" 2>&1 </dev/null &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ ! -s "$JOBS/$kind.pid" ] || break; sleep 0.2; done
+  echo "started $kind in the background (pid $(cat "$JOBS/$kind.pid" 2>/dev/null || echo ?))"
+  echo "  progress: gpu-qp wait $kind        (exit 0 finished ok, 1 failed, 3 still running)"
+  echo "  output:   gpu-qp log $kind -n 30   or   $JOBS/$kind.out"
+}
+
+# job_log KIND: the log worth showing: the newer of the job's own output and the command's log.
+job_log() {
+  local best="$JOBS/$1.out" f
+  # the command's own log, and for test and gate the dev image build log, when written after the job's output
+  for f in "$LOG_DIR/$1-latest.log" "$LOG_DIR/devenv-latest.log"; do
+    case "$1:$f" in build:*devenv* | matrix:*) continue ;; esac
+    if [ -f "$f" ] && [ "$f" -nt "$best" ]; then best="$f"; fi
+  done
+  echo "$best"
+}
+
+# job_report KIND: one line about the job; rc 0 finished ok, 1 failed or died, 3 running, 2 none on record.
+job_report() {
+  local kind="$1" start now rc last log
+  [ -e "$JOBS/$kind.start" ] || { echo "$kind: no detached $kind on record - start one: gpu-qp $kind --detach"; return 2; }
+  start="$(cat "$JOBS/$kind.start")"
+  now="$(date +%s)"
+  log="$(job_log "$kind")"
+  last="$(tail -n 1 "$log" 2>/dev/null | cut -c1-140)"
+  if [ -e "$JOBS/$kind.rc" ]; then
+    rc="$(cat "$JOBS/$kind.rc")"
+    now="$(stat -c %Y "$JOBS/$kind.rc")"
+    if [ "$rc" = 0 ]; then
+      case "$last" in *"log: "*) log="" ;; *) log=" - log: $log" ;; esac
+      echo "$kind: finished ok in $(fmt_secs $((now - start))) - last line: $last$log"
+      return 0
+    fi
+    case "$last" in *"log: "*) log="" ;; *) log=" - log: $log" ;; esac
+    echo "$kind: FAILED (exit $rc) after $(fmt_secs $((now - start))), last log line: $last$log"
+    return 1
+  fi
+  if job_alive "$kind"; then
+    echo "$kind: running since $(date -u -d "@$start" +%FT%TZ) ($(fmt_secs $((now - start)))), last log line: $last"
+    return 3
+  fi
+  echo "$kind: died without a result (killed, or the host restarted) after $(fmt_secs $((now - start))), last log line: $last - log: $log"
+  return 1
+}
+
+cmd_wait() {
+  local kind="" for_s=100 rc deadline line kinds=()
+  read -r -a kinds <<<"$JOB_KINDS"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --for) [ $# -ge 2 ] && [[ $2 =~ ^[0-9]+$ ]] || bad_usage "wait: --for needs a number of seconds"; for_s="$2"; shift ;;
+      build|matrix|test|gate) kind="$1" ;;
+      -*) bad_flag "$1" ;;
+      *) kind="$(closest "$1" "${kinds[@]}")"; bad_usage "wait: no job called $1${kind:+ (did you mean $kind?)}; the jobs are: $JOB_KINDS" ;;
+    esac
+    shift
+  done
+  [ -n "$kind" ] || bad_usage "wait: which job? one of: $JOB_KINDS"
+  deadline=$(($(date +%s) + for_s))
+  while :; do
+    rc=0
+    line="$(job_report "$kind")" || rc=$?
+    if [ "$rc" -eq 3 ] && [ "$(date +%s)" -lt "$deadline" ]; then sleep 3; continue; fi
+    echo "$line"
+    return "$rc"
+  done
+}
+
+# detach_or_run COMMAND ARG...: the long commands take --detach (before a lone --, where pytest's arguments start).
+detach_or_run() {
+  local c="$1" a past=false detach=false args=()
+  shift
+  case " $JOB_KINDS " in
+    *" $c "*)
+      for a in "$@"; do
+        if [ "$past" = false ] && [ "$a" = --detach ]; then detach=true; continue; fi
+        [ "$a" != -- ] || past=true
+        args+=("$a")
+      done ;;
+    *) args=("$@") ;;
+  esac
+  # --list only reads: there is nothing to detach
+  case " ${args[*]-} " in *" --list "*) detach=false ;; esac
+  # a detached matrix would only fail inside the job: say it now
+  if [ "$c" = matrix ] && [ "$detach" = true ]; then
+    case " ${args[*]-} " in *" --force "*) leftover_guard true ;; *) leftover_guard false ;; esac
+  fi
+  if [ "$detach" = true ]; then
+    start_job "$c" ${args[@]+"${args[@]}"}
+  else
+    "cmd_$c" ${args[@]+"${args[@]}"}
+  fi
+}
+
+# wants_help COMMAND ARG...: rc 0 for -h/--help. run and bench pass their options on to the solver and
+# the script, so only a first argument counts for them; test passes what follows -- to pytest.
+wants_help() {
+  local c="$1" a
+  shift
+  case "$c" in run|bench) case "${1:-}" in -h|--help) return 0 ;; esac; return 1 ;; esac
+  for a in "$@"; do
+    [ "$a" != -- ] || [ "$c" != test ] || return 1
+    case "$a" in -h|--help) return 0 ;; esac
+  done
+  return 1
+}
+
 command="${1:-}"
 [ $# -eq 0 ] || shift
+case " $COMMANDS " in
+  *" $command "*) if wants_help "$command" "$@"; then help_text "$command"; exit 0; fi ;;
+esac
 case "$command" in
-  pull|patch|sync|build|check|run|bench|matrix|scan)
+  pull|patch|sync|build|check|run|bench|matrix|scan|test|gate|py)
     read_only_call "$command" "$@" || refuse_while_running
+    detach_or_run "$command" "$@" ;;
+  info|log|help|wait|reap)
     "cmd_$command" "$@" ;;
   status|start|stop|close|runs|fetch|fingerprint|side|resume)
     check_lib "$command"
     exec bash "$LIB/cli.sh" "$command" "$@" ;;
-  help|-h|--help) usage ;;
-  "") usage >&2; exit 2 ;;
-  *) bad_usage "unknown command: $command" ;;
+  -h|--help) index ;;
+  "") index >&2; exit 2 ;;
+  *) unknown_command "$command" ;;
 esac

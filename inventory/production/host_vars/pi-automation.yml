@@ -13,8 +13,14 @@ automation_data_path: "/mnt/data"
 # Without the proxy listed, Firefly ignores X-Forwarded-Proto and emits http:// URLs even over HTTPS.
 automation_trusted_proxies: "192.168.20.30/32,100.64.0.0/10"
 
+# SSH is open to these sources only, the same set as dns.
+firewall_ssh_sources:
+  - 192.168.100.20  # Ansible controller
+  - 100.64.0.5      # the controller over Tailscale
+  - 192.168.100.10  # station-arch, read-only checks
+  - "{{ hostvars['supervisor-wyse'].ansible_host }}"  # backup supervisor's sshfs pull and watchdog
+
 firewall_common_ports:
-  - {port: 22, comment: "SSH"}
   - {port: 8081, comment: "Vaultwarden"}
   - {port: 8082, comment: "Firefly III"}
   - {port: 8083, comment: "Calibre-Web"}

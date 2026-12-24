@@ -169,6 +169,8 @@ upgrade_releases() {  # [<beets query>...]
     # fingerprint stage and kills the session.
     mapfile -t files < <("${BEET[@]}" ls -f '$path' 'mb_albumid::^$' 'reviewed::^$' "$@" | sort -u)
     [ -n "${files[*]:-}" ] || return 0
+    # the rows go before the import re-adds them, so a halfway stop needs a restore point
+    echo "checkpoint: $(checkpoint)"
     "${BEET[@]}" remove -f 'mb_albumid::^$' 'reviewed::^$' "$@"
     # upgrade.yaml is album.yaml plus `lastgenre: auto: no`, so that re-matching does
     # not replace the genres of every file it re-imports (see the overlay's header).
@@ -238,7 +240,10 @@ case "$MODE" in
         # A track match carries no release data (year, release id, cover art), so
         # the recent matches get their release too, over the same window.
         upgrade_report added:-4w..
-        notify "done" "$((before - after)) of $before recent unmatched track(s) found a MusicBrainz match; $UPG_GOT of $UPG_BEFORE got a release, $UPG_DROPPED found none and are out of beets until 'media-sync --adopt'; they still play."
+        # The re-import drops the rows of tracks that find no release; register them again
+        # now, or each Sunday undoes the last adopt.
+        adopt_library
+        notify "done" "$((before - after)) of $before recent unmatched track(s) found a MusicBrainz match; $UPG_GOT of $UPG_BEFORE got a release, $UPG_DROPPED found none and were registered again as they are."
         exit 0 ;;
     --upgrade)
         # The release half of --retag, on demand. Narrow it with a beets query, or
@@ -249,7 +254,8 @@ case "$MODE" in
             *) scope=("$DIR") ;;
         esac
         upgrade_report "${scope[@]}"
-        notify "done" "$UPG_GOT of $UPG_BEFORE track(s) got a release; $UPG_DROPPED found none and are out of beets until 'media-sync --adopt'; they still play."
+        adopt_library
+        notify "done" "$UPG_GOT of $UPG_BEFORE track(s) got a release; $UPG_DROPPED found none and were registered again as they are."
         exit 0 ;;
     --albums)
         # Release pass only, grouped: a complete album (or a ripped CD) is matched as
@@ -432,6 +438,8 @@ case "$MODE" in
             exit 1
         fi
         "${BEET[@]}" remove -d -f "${query[@]}" < /dev/null
+        # kept for good: the checkpoints rotate, and this is what traces a Navidrome missing file to a deletion
+        printf '%s\n' "$paths" | sed "s/^/$(date -Is)\t/" >> "$LIB/state/review/deleted.log"
         printf '%s\n' "$paths" | sed 's/^/deleted: /'
         echo "deleted $n file(s) and their rows; media-sync --undo cannot restore them"
         exit 0 ;;

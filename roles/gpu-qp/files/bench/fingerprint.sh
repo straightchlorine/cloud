@@ -24,7 +24,9 @@ sec_checkout() {
 }
 
 sec_images() {
-  docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -v '<none>' | grep -Ev "$SIDE" | sort
+  # The dev image of `gpu-qp test` is test scaffolding: building it must not change the fingerprint.
+  docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -v '<none>' | grep -Ev "$SIDE" \
+    | grep -vF "${GPU_QP_DEV_IMAGE:-quantum-pipeline:dev} " | sort
 }
 
 sec_containers() {

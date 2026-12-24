@@ -1,0 +1,29 @@
+---
+- name: Converge backup teardown
+  hosts: all
+  become: true
+  tasks:
+    - name: Teardown refuses to run without the confirm fact
+      block:
+        - name: Run the backup teardown unconfirmed
+          ansible.builtin.include_role:
+            name: backup
+            tasks_from: teardown
+
+        - name: Fail if the unconfirmed teardown ran
+          ansible.builtin.fail:
+            msg: backup teardown ran without teardown_confirmed
+      rescue:
+        - name: Assert the refusal names teardown_confirmed
+          vars:
+            molecule_case:
+              id: unconfirmed
+              expect: backup teardown requires the shared teardown_confirmed fact
+          ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_failure.yml"
+
+    - name: Run the real backup teardown
+      ansible.builtin.include_role:
+        name: backup
+        tasks_from: teardown
+      vars:
+        teardown_confirmed: true

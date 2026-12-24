@@ -73,23 +73,47 @@
     success_msg: "[OK] public zone exposes only the cowrie port"
   tags: [post_validation]
 
+- name: Read the container ports Docker publishes
+  # Docker's own iptables rules bypass the firewalld zone, so the zone check alone cannot see these.
+  ansible.builtin.command: docker ps --format '{{ '{{' }}.Names{{ '}}' }} {{ '{{' }}.Ports{{ '}}' }}'
+  become: true
+  changed_when: false
+  register: honeypot_docker_ports
+  tags: [post_validation]
+
+- name: Assert Docker publishes only the cowrie port on all interfaces
+  # Loopback and tailnet-bound mappings are not public; wildcard binds are.
+  ansible.builtin.assert:
+    that:
+      - >-
+        honeypot_docker_ports.stdout
+        | regex_findall('(?:0\.0\.0\.0|::):([0-9-]+)->')
+        | unique
+        | difference([honeypot_cowrie_public_port | string])
+        | length == 0
+    fail_msg: >-
+      Docker publishes ports beyond cowrie's {{ honeypot_cowrie_public_port }}:
+      {{ honeypot_docker_ports.stdout }}
+    success_msg: "[OK] Docker publishes only the cowrie port on all interfaces"
+  tags: [post_validation]
+
 - name: Read the cowrie ingress network configuration
   # The public cowrie path is DNATed onto this bridge, and compose disables masquerade on it.
-  # The stack deploys after this role, so an absent network is not a failure but a misconfigured one is.
-  # The docker-info check below covers a dead daemon.
   ansible.builtin.command: >-
     docker network inspect honeywatch_cowrie-ingress --format
     '{{ '{{' }}index .Options "com.docker.network.bridge.name"{{ '}}' }}
     {{ '{{' }}index .Options "com.docker.network.bridge.enable_ip_masquerade"{{ '}}' }}'
   become: true
   changed_when: false
+  # An absent network leaves stdout empty, so the assertion below reports it with its own message.
   failed_when: false
   register: honeypot_cowrie_ingress_network
   tags: [post_validation]
 
 - name: Assert the cowrie ingress bridge stays masquerade-free
   # Masquerade must be explicitly disabled and the bridge name must match honeypot_cowrie_ingress_bridge.
-  # Anything else fails the deploy.
+  # Once cowrie runs, a missing or renamed network fails the deploy; a fresh host without the stack skips.
+  when: honeypot_docker_ports.stdout is search('cowrie')
   ansible.builtin.assert:
     that:
       - honeypot_cowrie_ingress_network.stdout is match('^' ~ honeypot_cowrie_ingress_bridge ~ ' false$')
@@ -98,7 +122,6 @@
       with masquerade disabled - otherwise the public :22 path can double as cowrie
       egress. Observed: '{{ honeypot_cowrie_ingress_network.stdout | trim }}'.
     success_msg: "[OK] cowrie ingress bridge {{ honeypot_cowrie_ingress_bridge }} has masquerade disabled"
-  when: honeypot_cowrie_ingress_network.rc == 0
   tags: [post_validation]
 
 - name: Read the loaded audit rules

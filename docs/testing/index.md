@@ -44,7 +44,7 @@ CI matrix in `.woodpecker/test.yaml`; it does not judge assertion quality.
 | firewall | default, fail-fast-validation | yes | complete; the `default` scenario stubs the iptables binaries, so the kernel side is host-only |
 | os | default | yes | complete (no `validate.yml`) |
 | hardware | default, fail-fast-validation | yes | complete; the two refusals sit in `tasks/main.yml`, so the scenario runs the role rather than a `validate.yml` |
-| alloy | none | no | untested |
+| alloy | default, fail-fast-validation | yes | complete |
 | monitoring | none | no | untested |
 | backup | none | no | retired; only `tasks/teardown.yml` is left |
 
@@ -75,6 +75,7 @@ CI matrix in `.woodpecker/test.yaml`; it does not judge assertion quality.
 | gpu-qp `default` / `fail-fast-validation` / `teardown` | Real role, real `validate.yml` per case, deploy-then-teardown (`roles/gpu-qp/molecule/`) |
 | honeypot `default` | Real `docker.yml` (common `docker_rpm`, merge mode), `notify.yml`, `backup.yml`, `mmdb_refresh.yml` and `timer_job.yml` on the Rocky 9 image |
 | honeypot `fail-fast-validation` | Real `validate.yml` on the Rocky 9 image |
+| alloy `default` / `fail-fast-validation` | Real role on the Rocky 9 image against a loopback sink stub (repo install, config `alloy fmt`, ready and sink checks); real `validate.yml` per case |
 | honeybench `default` | Real `docker.yml` (common `docker_rpm`, overwrite mode) on the Rocky 9 image |
 | honeybench `fail-fast-validation` | Real `validate.yml` on the Rocky 9 image |
 | honeybench `teardown` | Fixtures for the bench data directories, a worktree and the prod dump; the unconfirmed teardown refused by message; then the real teardown, which verifies nothing it owns survives and the checkout (bench/results) stays |

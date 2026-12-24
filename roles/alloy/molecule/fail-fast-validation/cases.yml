@@ -1,0 +1,26 @@
+---
+# Every field is mapped in case.yml, so each case needs a good value for all of them.
+molecule_case_defaults:
+  alloy_loki_url: "http://100.64.0.25:30310/loki/api/v1/push"
+  alloy_metrics_enabled: true
+  alloy_prometheus_url: "http://100.64.0.25:30090/api/v1/write"
+  alloy_textfile_directory: ""
+
+molecule_cases:
+  - id: loki-url-empty
+    alloy_loki_url: ""
+    expect: "[alloy] Required"
+  - id: loki-url-bare-host
+    alloy_loki_url: "http://100.64.0.25:30310"
+    expect: "alloy_loki_url must be the full push endpoint ending in /loki/api/v1/push, got 'http://100.64.0.25:30310'."
+  - id: prometheus-url-empty-when-enabled
+    alloy_prometheus_url: ""
+    expect: "[alloy] Required"
+  - id: prometheus-url-bare-host
+    alloy_prometheus_url: "http://100.64.0.25:30090"
+    expect: >-
+      alloy_prometheus_url must be the remote-write endpoint ending in /api/v1/write,
+      got 'http://100.64.0.25:30090'.
+  - id: textfile-directory-relative
+    alloy_textfile_directory: "metrics"
+    expect: "alloy_textfile_directory must be empty or an absolute path, got 'metrics'."

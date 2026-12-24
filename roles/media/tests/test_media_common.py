@@ -853,6 +853,16 @@ with tempfile.TemporaryDirectory() as tmp:
     check("moved_aside: a quarantine with no done line did not happen", stem + "halfway.opus" in got, False)
     check("moved_aside: an undone log is left out", stem + "undone.opus" in got, False)
 
+# media_removed.keeper_ok: purge never trades a better file for a worse keeper
+tg = lambda fmt, br, album="A": types.SimpleNamespace(format=fmt, bitrate=br, album=album)  # noqa: E731
+check("keeper_ok: lossless removed, lossy keeper", media_removed.keeper_ok(tg("FLAC", 9e5), {}, tg("MP3", 3e5)), False)
+check("keeper_ok: lossy removed, lossless keeper", media_removed.keeper_ok(tg("MP3", 3e5), {}, tg("FLAC", 9e5)), True)
+check("keeper_ok: lossy bitrate lower in keeper", media_removed.keeper_ok(tg("MP3", 3e5), {}, tg("MP3", 1e5)), False)
+check("keeper_ok: lossy bitrate equal", media_removed.keeper_ok(tg("MP3", 1e5), {}, tg("MP3", 1e5)), True)
+check("keeper_ok: lossless pair, same album", media_removed.keeper_ok(tg("FLAC", 1), {}, tg("FLAC", 1)), True)
+check("keeper_ok: lossless pair, other album", media_removed.keeper_ok(tg("FLAC", 1), {}, tg("FLAC", 1, "B")), False)
+check("keeper_ok: unreadable tags", media_removed.keeper_ok(None, {}, tg("FLAC", 1)), False)
+
 # ---- unescape_text: HTML-escaped letters of "Topic" uploads
 UNESCAPE = [
     ("Dominika&#324ski O&#347rodek Liturgiczny - Topic", "Dominikański Ośrodek Liturgiczny - Topic"),

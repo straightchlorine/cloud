@@ -18,6 +18,7 @@
       - supervisor_watch
       - supervisor_pull_mount_root
       - supervisor_watch_schedule
+    validation_allow_empty: [supervisor_watch]  # an empty watch list leaves the watchdog idle
   tags: [validation]
 
 - name: Require a mount root that is a plain absolute path

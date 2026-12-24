@@ -72,7 +72,12 @@ fetchart:
     # Cover Art Archive originals average 2.5 MB; 1200 matches embedart and is more
     # than Navidrome ever serves.
     maxwidth: 1200
+    # A cover shipped with the files (a CD rip's cover.jpg) wins: when the archive lookup
+    # failed, the iTunes name search gave a DUX CD the Naxos album of the same title.
+    # cautious: only an image named like a cover, never any picture in the folder.
+    cautious: yes
     sources:
+        - filesystem
         - coverart
         - itunes
 embedart:

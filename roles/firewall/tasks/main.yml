@@ -90,7 +90,30 @@
         comment: "{{ item.comment if item.comment is defined else 'Custom rule' }}"
       loop: "{{ firewall_rules }}"
 
+    - name: Publish the primary network facts
+      ansible.builtin.include_role:
+        name: common
+        tasks_from: network_facts
+      when: firewall_docker_user_filter | bool
+
+    - name: Manage the DOCKER-USER block for source-restricted ports
+      # The block is its own *filter section, loaded by ufw-init with iptables-restore. The declared DOCKER-USER
+      # chain is flushed on every load, so reloads never stack rules. Turning the flag off leaves the block in place;
+      # delete the marked lines from /etc/ufw/after.rules and reload ufw to drop it.
+      ansible.builtin.blockinfile:
+        path: /etc/ufw/after.rules
+        marker: "# {mark} ANSIBLE DOCKER-USER"
+        block: "{{ lookup('ansible.builtin.template', 'docker-user.rules.j2') }}"
+      register: firewall_docker_user_block
+      when: firewall_docker_user_filter | bool
+
     - name: Enable UFW
       community.general.ufw:
         state: enabled
       when: firewall_enabled
+
+    - name: Reload UFW to load the changed DOCKER-USER block  # noqa: no-handler
+      # Not a handler: the later phases of a play must already run with the loaded chain.
+      community.general.ufw:
+        state: reloaded
+      when: firewall_docker_user_block is changed

@@ -14,11 +14,15 @@ set -u
 
 [ -n "${NTFY_URL:-}" ] || exit 0
 
+# The token goes through stdin (curl -K -), never argv, which every uid can read in /proc.
 set -- --silent --fail --max-time 10 \
     -H "Title: $1" \
     -H "Tags: $2" \
     ${4:+-H "Priority: $4"} \
-    ${NTFY_TOKEN:+-H "Authorization: Bearer ${NTFY_TOKEN}"} \
     -d "$3" \
     "$NTFY_URL"
-curl "$@" >/dev/null 2>&1 || true
+if [ -n "${NTFY_TOKEN:-}" ]; then
+    printf 'header = "Authorization: Bearer %s"\n' "$NTFY_TOKEN" | curl -K - "$@" >/dev/null 2>&1 || true
+else
+    curl "$@" >/dev/null 2>&1 || true
+fi

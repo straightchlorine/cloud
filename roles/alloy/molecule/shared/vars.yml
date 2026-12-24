@@ -1,0 +1,5 @@
+---
+# The sinks are stubbed on loopback by prepare.yml; real ones sit on the tailnet.
+alloy_fleet_address: "127.0.0.1"
+alloy_metrics_enabled: true
+alloy_textfile_directory: /var/lib/alloy-textfile

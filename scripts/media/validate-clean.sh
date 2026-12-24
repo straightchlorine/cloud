@@ -17,6 +17,9 @@ check_absent /usr/local/bin/manage-media
 check_absent /usr/local/bin/media-sync
 check_absent /usr/local/bin/media-import
 check_absent /usr/local/bin/media-import-album
+check_absent /usr/local/bin/media-status
+check_absent /usr/local/bin/pick
+check_absent /usr/local/bin/deno
 check_absent /usr/local/bin/beet
 check_absent /usr/local/bin/media-syncthing-backup
 check_absent /usr/local/bin/yt-dlp-update
@@ -33,7 +36,7 @@ fi
 
 user_cron="$(crontab -l 2>/dev/null || true)"
 root_cron="$(sudo crontab -l -u root 2>/dev/null || true)"
-for job in "Media nightly sync" "Media weekly retag"; do
+for job in "Media nightly sync" "Media weekly apply" "Media weekly retag" "Media housekeeping"; do
   if printf '%s\n' "$user_cron" | grep -qF -- "$job"; then
     note_left "user cron still has: $job"
   else

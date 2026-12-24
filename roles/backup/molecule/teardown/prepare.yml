@@ -1,0 +1,86 @@
+---
+- name: Prepare backup teardown
+  hosts: all
+  become: true
+  tasks:
+    - name: Install fuse, which owns /etc/fuse.conf
+      ansible.builtin.apt:
+        name: fuse3
+        update_cache: true
+
+    - name: Lay out the legacy coordinator's units
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          Description=legacy {{ item }}
+          [Service]
+          Type=oneshot
+          ExecStart=/bin/true
+          [Install]
+          WantedBy=multi-user.target
+        dest: "/etc/systemd/system/{{ item }}"
+        mode: "0644"
+      loop:
+        - backup-coordinator.service
+        - backup-standalone.service
+        - repository-check.service
+
+    - name: Lay out the legacy timer, which has to be enabled
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          Description=legacy timer
+          [Timer]
+          OnCalendar=daily
+          [Install]
+          WantedBy=timers.target
+        dest: /etc/systemd/system/backup-coordinator.timer
+        mode: "0644"
+
+    - name: Lay out a unit that only looks like a legacy one
+      ansible.builtin.copy:
+        content: "[Service]\nType=oneshot\nExecStart=/bin/true\n"
+        dest: /etc/systemd/system/dpkg-db-backup.service
+        mode: "0644"
+
+    - name: Load and enable the legacy timer
+      ansible.builtin.systemd_service:
+        name: backup-coordinator.timer
+        enabled: true
+        daemon_reload: true
+
+    - name: Lay out both legacy base trees
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [/opt/backup/scripts, /opt/enterprise-backup/scripts]
+
+    - name: Lay out the legacy sudoers file and a grant the teardown must keep
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "/etc/sudoers.d/{{ item.name }}"
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      loop:
+        - { name: backup-user, content: "backup ALL=(root) NOPASSWD: /usr/bin/restic backup *\n" }
+        - { name: ansible-backup, content: "backup ALL=(root) NOPASSWD: ALL\n" }
+
+    - name: Point the backup account at the legacy tree
+      ansible.builtin.user:
+        name: backup
+        home: /opt/backup
+        shell: /bin/bash
+
+    - name: Place the coordinator's plain restic copy
+      ansible.builtin.copy:
+        content: "#!/bin/sh\n"
+        dest: /usr/local/bin/restic
+        mode: "0755"
+
+    - name: Place the coordinator's fuse line
+      ansible.builtin.lineinfile:
+        path: /etc/fuse.conf
+        line: user_allow_other
+        create: true
+        mode: "0644"

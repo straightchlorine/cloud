@@ -104,7 +104,8 @@
       ansible.builtin.shell: |
         set -e
         mkdir -p /var/tmp/fakebin
-        printf '#!/bin/sh\nfor a in "$@"; do echo "$a"; done > /var/tmp/curl-args\nexit 1\n' > /var/tmp/fakebin/curl
+        printf '#!/bin/sh\nfor a in "$@"; do echo "$a"; done > /var/tmp/curl-args\n' > /var/tmp/fakebin/curl
+        printf 'cat >> /var/tmp/curl-args\nexit 1\n' >> /var/tmp/fakebin/curl
         chmod +x /var/tmp/fakebin/curl
         set -a; . /etc/honeywatch/notify.env; set +a
         PATH=/var/tmp/fakebin:$PATH /usr/local/sbin/honeywatch-ntfy "T" "a,b" "the message" high
@@ -118,7 +119,9 @@
           - "'Title: T' in honeypot_verify_ntfy.stdout_lines"
           - "'Tags: a,b' in honeypot_verify_ntfy.stdout_lines"
           - "'Priority: high' in honeypot_verify_ntfy.stdout_lines"
-          - "('Authorization: Bearer ' ~ vault_honeypot_ntfy_token) in honeypot_verify_ntfy.stdout_lines"
+          - >-
+            ('header = "Authorization: Bearer ' ~ vault_honeypot_ntfy_token ~ '"')
+            in honeypot_verify_ntfy.stdout_lines
           - "'the message' in honeypot_verify_ntfy.stdout_lines"
           - "(ntfy_server_url ~ '/honeywatch') in honeypot_verify_ntfy.stdout_lines"
         quiet: true

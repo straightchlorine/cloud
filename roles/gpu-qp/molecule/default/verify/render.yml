@@ -85,40 +85,158 @@
     fail_msg: "gpu-qp wrong:\n{{ tool }}"
     quiet: true
 
-- name: Run the host tool's help
-  ansible.builtin.command: /usr/local/bin/gpu-qp help
-  register: gpu_qp_help
+- name: Run the host tool's help, the per-command help and the wrong calls
+  ansible.builtin.command: "/usr/local/bin/gpu-qp {{ item }}"
+  register: gpu_qp_calls
   changed_when: false
+  # The assertions below check each exit code, including the expected usage errors (2) and the missing build log (1).
+  failed_when: false
+  loop:
+    - help
+    - "-h"
+    - help build
+    - build -h
+    - help start
+    - help resume
+    - help stop
+    - help info
+    - help log
+    - help test
+    - help gate
+    - help py
+    - help wait
+    - help reap
+    - reap extra
+    - help matrix
+    - wait build
+    - wait
+    - wait build --for x
+    - test --nope
+    - test --jobs x
+    - gate extra
+    - py --nope
+    - py a b
+    - test -h
+    - help runs
+    - no-such-command
+    - biuld
+    - build --forse
+    - help no-such-command
+    - runs nope
+    - matrix --list --group nosuch
+    - matrix --list --group opt-fast
+    - info
+    - log build
+    - log test
+    - log --nope
+    - status --nope
+    - fetch
+  loop_control:
+    label: "{{ item }}"
 
-- name: Run the host tool with an unknown command
-  ansible.builtin.command: /usr/local/bin/gpu-qp no-such-command
-  register: gpu_qp_unknown
-  changed_when: false
-  failed_when: gpu_qp_unknown.rc != 2
-
-- name: Assert the help lists every command
+- name: Assert the help index, the command help and the usage errors
+  vars:
+    call: "{{ dict(gpu_qp_calls.results | map(attribute='item') | zip(gpu_qp_calls.results)) }}"
+    help: "{{ call['help'].stdout }}"
+    index_commands:
+      [pull, patch, sync, build, check, run, bench, matrix, scan, test, gate, py, start, status, runs, stop, resume,
+       close, fetch, info, log, wait, reap, fingerprint, side]
+    index_names: >-
+      {{ help.splitlines() | select('match', '^  [a-z]') | map('regex_replace', '^  ([a-z]+).*$', '\\1') | list }}
   ansible.builtin.assert:
     that:
-      - "'Usage: gpu-qp <command>' in gpu_qp_help.stdout"
-      - gpu_qp_help.stdout is search('(?m)^  pull ')
-      - gpu_qp_help.stdout is search('(?m)^  build ')
-      - gpu_qp_help.stdout is search('(?m)^  check$')
-      - gpu_qp_help.stdout is search('(?m)^  run ')
-      - gpu_qp_help.stdout is search('(?m)^  scan ')
-      - gpu_qp_help.stdout is search('(?m)^  status ')
-      - gpu_qp_help.stdout is search('(?m)^  start ')
-      - gpu_qp_help.stdout is search('(?m)^  stop ')
-      - gpu_qp_help.stdout is search('(?m)^  runs$')
-      - gpu_qp_help.stdout is search('(?m)^  fetch ')
-      - gpu_qp_help.stdout is search('(?m)^  resume ')
-      - gpu_qp_help.stdout is search('(?m)^  fingerprint$')
-      - gpu_qp_help.stdout is search('(?m)^  close --run NAME$')
-      - gpu_qp_help.stdout is search('--allow-host-change')
-      - gpu_qp_help.stdout is search('(?m)^  side check ')
-      - gpu_qp_help.stdout is search('(?m)^  stop [(]--by TIME [|] --cancel[)]$')
-      - "'--after' not in gpu_qp_help.stdout"
-      - gpu_qp_help.stdout is search('(?m)^      --phases ')
-    fail_msg: "gpu-qp help wrong:\n{{ gpu_qp_help.stdout }}"
+      # The bare index is short, groups the commands and ends on the exit codes.
+      - call['help'].rc == 0
+      - help.splitlines() | length < 50
+      - help is search('(?m)^Develop ')
+      - help is search('(?m)^Campaigns ')
+      - help is search('(?m)^Host ')
+      - help is search('(?m)^Common sequences')
+      - help is search('(?m)^Exit codes:[ ]0 ')
+      - index_commands | difference(index_names) == []
+      - call['-h'].stdout == help
+      # help COMMAND and COMMAND -h are the same full text, with the sections the owner reads.
+      - call['help build'].rc == 0
+      - call['help build'].stdout == call['build -h'].stdout
+      - call['help build'].stdout is search('(?m)^gpu-qp build \[--force\] \[--detach\]$')
+      - call['help build'].stdout is search('(?m)^Changes:')
+      - call['help build'].stdout is search('(?m)^Refuses:')
+      - call['help build'].stdout is search('(?m)^Exit:')
+      - call['help build'].stdout is search('(?m)^Next:')
+      # The campaign commands take their synopsis from the helper lib.
+      - call['help start'].stdout is search('(?m)^gpu-qp start  [(]--run NAME [|] --check[)] ')
+      - call['help start'].stdout is search('--allow-host-change')
+      - call['help start'].stdout is search('(?m)^Exit:')
+      - call['help resume'].stdout is search('(?m)^gpu-qp resume ')
+      - "'--after' not in call['help resume'].stdout"
+      - call['help stop'].stdout is search('(?m)^gpu-qp stop   [(]--by TIME [|] --cancel[)]$')
+      - call['help runs'].stdout is search('(?m)^gpu-qp runs   \[NAME\]$')
+      - call['help info'].rc == 0
+      - call['help log'].stdout is search('-n LINES')
+      # The long commands open with their duration and the detached form; wait explains its exit codes.
+      - call['help build'].stdout is search('gpu-qp build --detach')
+      - call['help wait'].stdout is search('(?m)^Exit:')
+      - call['help reap'].stdout is search('gpu-qp-case-')
+      - call['reap extra'].rc == 2
+      - call['help matrix'].stdout is search('GPU_QP_CASE_TIMEOUT')
+      - call['help matrix'].stdout is search('--force')
+      - call['info'].stdout is search('(?m)^containers:')
+      - call['help wait'].stdout is search('3 still running')
+      - call['wait build'].rc == 2
+      - call['wait build'].stdout is search('no detached build on record')
+      - call['wait'].rc == 2
+      - call['wait build --for x'].rc == 2
+      # help matrix says where results go, how a case is judged and what the optional columns are.
+      - call['help matrix'].stdout is search('summary.tsv')
+      - call['help matrix'].stdout is search('expect_file_grep')
+      - call['help matrix'].stdout is search('expect_energy')
+      - call['help matrix'].stdout is search('(?m)^Duration:')
+      - call['matrix --list --group opt-fast'].stderr is search('cases [(]of [0-9]+ in the case file')
+      # test, gate and py: the help names the options, the refusals and the exit codes.
+      - call['help test'].stdout is search('(?m)^gpu-qp test \[--image\] \[--jobs N\] ')
+      - call['help test'].stdout is search('--rebuild-env')
+      - call['help test'].stdout is search('(?m)^Exit:')
+      - call['test -h'].stdout == call['help test'].stdout
+      - call['help gate'].stdout is search('mkdocs build --strict')
+      - call['help gate'].stdout is search('(?m)^Exit:')
+      - call['help py'].stdout is search('--gpu')
+      - call['help py'].stdout is search('(?m)^Exit:')
+      - call['test --nope'].rc == 2
+      - call['test --jobs x'].rc == 2
+      - call['test --jobs x'].stderr is search('--jobs needs a number')
+      - call['gate extra'].rc == 2
+      - call['py --nope'].rc == 2
+      - call['py a b'].rc == 2
+      # With no checkout in the container they refuse naming the missing step, exit 1.
+      - call['log test'].rc == 1
+      # Wrong calls exit 2 and name what to run instead.
+      - call['no-such-command'].rc == 2
+      - call['no-such-command'].stderr is search('unknown command: no-such-command')
+      - call['biuld'].rc == 2
+      - "'did you mean: gpu-qp build?' in call['biuld'].stderr"
+      - call['build --forse'].rc == 2
+      - "'did you mean --force?' in call['build --forse'].stderr"
+      - call['build --forse'].stderr is search('(?m)^usage: gpu-qp build \[--force\]$')
+      - call['help no-such-command'].rc == 2
+      - call['runs nope'].rc == 2
+      - call['runs nope'].stderr is search('unknown run: nope')
+      - call['matrix --list --group nosuch'].rc == 2
+      - call['matrix --list --group nosuch'].stderr is search('unknown group nosuch [(]known:')
+      - call['status --nope'].rc == 2
+      - call['fetch'].rc == 2
+      - "call['fetch'].stderr is search('gpu-qp fetch  --run NAME')"
+      - call['fetch'].stderr is search('full text: gpu-qp help fetch')
+      # matrix --list writes the case list to stderr.
+      - call['matrix --list --group opt-fast'].rc == 0
+      - call['matrix --list --group opt-fast'].stderr is search('opt-fast-lbfgsb')
+      # The read-only additions work on a host with no GPU, no checkout and no build.
+      - call['info'].rc == 0
+      - call['info'].stdout is search('(?m)^campaign:[ ]none')
+      - call['info'].stdout is search('(?m)^checkout:[ ]')
+      - call['log build'].rc == 1
+      - "'gpu-qp build' in call['log build'].stderr"
+      - call['log --nope'].rc == 2
+    fail_msg: "gpu-qp help or usage errors wrong:\n{{ help }}"
     quiet: true
 
 - name: Assert the rendered systemd unit

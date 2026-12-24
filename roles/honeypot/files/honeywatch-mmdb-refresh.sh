@@ -5,14 +5,13 @@
 #
 # The script is invoked by honeywatch-mmdb-refresh.timer, not directly. Its environment comes from
 # /etc/honeywatch/maxmind.env, which sets MAXMIND_ACCOUNT_ID, MAXMIND_LICENSE_KEY,
-# HONEYWATCH_DIR, GEOIP_VOLUME and INGESTOR_CONTAINER.
+# GEOIP_VOLUME and INGESTOR_CONTAINER.
 
 set -euo pipefail
 
 required=(
     MAXMIND_ACCOUNT_ID
     MAXMIND_LICENSE_KEY
-    HONEYWATCH_DIR
     GEOIP_VOLUME
     INGESTOR_CONTAINER
 )
@@ -33,9 +32,11 @@ notify_success() {
         "host=${host} - GeoLite2 City+ASN refreshed; ${reclassify_summary}"
 }
 
-FETCH_SCRIPT="${HONEYWATCH_DIR}/scripts/fetch-mmdb.sh"
+# A root-owned copy installed by the role: the stack dir is writable by the release workflow,
+# so root must never execute from it.
+FETCH_SCRIPT=/usr/local/sbin/honeywatch-fetch-mmdb
 if [ ! -x "$FETCH_SCRIPT" ]; then
-    echo "honeywatch-mmdb-refresh: fetch script missing or not executable: $FETCH_SCRIPT" >&2
+    echo "honeywatch-mmdb-refresh: fetch script missing: $FETCH_SCRIPT (re-run the honeypot role once the stack is deployed)" >&2
     exit 1
 fi
 

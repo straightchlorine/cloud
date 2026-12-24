@@ -12,18 +12,38 @@
     mode: "2755"
   become: true
 
+- name: Stat the live journal directory
+  ansible.builtin.stat:
+    path: /var/log/journal
+  register: common_journald_live
+
+- name: Stat the drive's journal directory
+  ansible.builtin.stat:
+    path: "{{ common_journald_path }}"
+  register: common_journald_target
+
+- name: Record whether the bind mount is already in place
+  # A bind mount makes both paths the same directory, so device and inode match.
+  ansible.builtin.set_fact:
+    common_journald_bound: >-
+      {{ common_journald_live.stat.exists
+      and common_journald_live.stat.dev == common_journald_target.stat.dev
+      and common_journald_live.stat.inode == common_journald_target.stat.inode }}
+
 - name: Stop systemd-journald before relocating storage
   ansible.builtin.systemd:
     name: systemd-journald
     state: stopped
   become: true
+  when: not common_journald_bound
 
 - name: Bind-mount the drive's journal directory over /var/log/journal
+  # nofail keeps a missing drive from dropping the host into emergency mode; journald then writes to the SD card.
   ansible.posix.mount:
     path: /var/log/journal
     src: "{{ common_journald_path }}"
     fstype: none
-    opts: bind
+    opts: bind,nofail
     state: mounted
   become: true
 
@@ -33,9 +53,11 @@
     regexp: '^#?Storage='
     line: "Storage=persistent"
   become: true
+  register: common_journald_storage_conf
 
 - name: Start systemd-journald
   ansible.builtin.systemd:
     name: systemd-journald
-    state: started
+    state: "{{ 'restarted' if (common_journald_bound and common_journald_storage_conf.changed) else 'started' }}"
   become: true
+  when: not common_journald_bound or common_journald_storage_conf.changed

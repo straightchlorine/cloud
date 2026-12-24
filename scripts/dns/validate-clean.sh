@@ -32,7 +32,6 @@ check_absent /etc/logrotate.d/weekly-updates
 check_absent /var/log/weekly-updates.log
 check_absent /var/log/pihole-syncthing-backup.log
 check_absent /etc/pihole.backup
-check_absent /tmp/pi-hole-repo
 
 echo "-- Notification scripts + ntfy key (should be torn down with the role) --"
 # The dns teardown removes ntfy-notify and reboot-notify, which are common-role helpers.

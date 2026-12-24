@@ -1,0 +1,26 @@
+#!/bin/bash
+# Fake docker for test_qpcase.sh. A container is a file in $CASE_STATE/NAME. `compose run` records its arguments in
+# $CASE_STATE/calls. CASE_HANG=1: the client never ends by itself and, when killed, leaves its container behind - the
+# real behaviour that kept containers running for hours after a timeout.
+echo "$*" >> "$CASE_STATE/calls"
+case "$1" in
+  stop | rm) for a in "$@"; do [ -e "$CASE_STATE/c/$a" ] && rm -f "$CASE_STATE/c/$a"; done; exit 0 ;;
+  inspect) [ -e "$CASE_STATE/c/$2" ]; exit $? ;;
+  compose)
+    name=""
+    prev=""
+    for a in "$@"; do
+      [ "$prev" != --name ] || name="$a"
+      prev="$a"
+    done
+    : > "$CASE_STATE/c/$name"
+    if [ -n "${CASE_HANG:-}" ]; then
+      trap 'exit 143' TERM
+      sleep 60 &
+      wait $!
+    fi
+    echo "Configuration saved to:"
+    rm -f "$CASE_STATE/c/$name"
+    ;;
+esac
+exit 0

@@ -68,3 +68,23 @@
           - firewall_verify_rules_v4 is search('allow tcp 5000 \S+ any 192\.0\.2\.0/24 in')
         fail_msg: "missing a port tuple in {{ firewall_verify_rules_v4 }}"
         quiet: true
+
+    - name: Read the after.rules the role extended
+      ansible.builtin.slurp:
+        src: /etc/ufw/after.rules
+      register: firewall_verify_after
+
+    - name: Assert the DOCKER-USER block restricts the source-limited port only
+      vars:
+        after: "{{ firewall_verify_after.content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - after is search('-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN')
+          - after is search('-s 192\\.0\\.2\\.0/24 -m conntrack --ctorigdstport 5000 -j RETURN')
+          - after is search('-s 198\\.51\\.100\\.7 -m conntrack --ctorigdstport 5000 -j RETURN')
+          # One drop per port, after all the allows.
+          - after | regex_findall('--ctorigdstport 5000 -j DROP') | length == 1
+          - after is not search('ctorigdstport (9100|8080)')
+          - after | regex_findall('BEGIN ANSIBLE DOCKER-USER') | length == 1
+        fail_msg: "{{ after }}"
+        quiet: true

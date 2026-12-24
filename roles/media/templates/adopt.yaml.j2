@@ -3,9 +3,10 @@ import:
     move: no
     copy: no
     write: no
-    # Skip files already in the library: adopt walks all of music/, and
-    # config.yaml's `keep` would run the import-event plugins on every known file.
-    duplicate_action: skip
+    # register_new passes only files with no row, so a "duplicate" here is a second file
+    # with the same artist and title (or an untagged file next to another untagged one):
+    # it still needs its row. beets 2.15 logs a skip as `duplicate-keep` and stores nothing.
+    duplicate_action: keep
 lyrics:
     auto: no
 replaygain:

@@ -7,23 +7,51 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=env.sh
 . "$HERE/env.sh"
 
-# usage [RC]: the synopsis, on stdout for -h/--help (RC 0), else on stderr; exits RC (default 2).
+# synopsis [CMD]: the usage lines of CMD (every command when CMD is empty or has none).
+synopsis() {
+  case ${1:-} in
+    status) echo 'gpu-qp status [--run NAME] [section flags...] [PHASE...]' ;;
+    start) echo 'gpu-qp start  (--run NAME | --check) [--upgrade-lib] [--allow-host-change] [--phases "P1 [P2...]"] [PHASE...]' ;;
+    resume) echo 'gpu-qp resume [--run NAME [--phases "P1 [P2...]"]] [--allow-host-change] [--dry-run]' ;;
+    stop) echo 'gpu-qp stop   [--run NAME] [--now]'; echo 'gpu-qp stop   (--by TIME | --cancel)' ;;
+    close) echo 'gpu-qp close  --run NAME' ;;
+    runs) echo 'gpu-qp runs   [NAME]' ;;
+    fetch) echo 'gpu-qp fetch  --run NAME [--full]' ;;
+    fingerprint) echo 'gpu-qp fingerprint' ;;
+    side) echo 'gpu-qp side check DIR' ;;
+    *) for c in status start resume stop close runs fetch fingerprint side; do synopsis "$c"; done ;;
+  esac
+}
+
+# usage [RC]: the synopsis of the command asked about (all commands for none), after the message in UMSG when
+# set; on stdout for -h/--help (RC 0), else on stderr; exits RC (default 2).
 usage() {
-  local fd=2
+  local fd=2 first='usage:' line
   [ "${1:-2}" -ne 0 ] || fd=1
-  cat >&"$fd" << 'EOF2'
-usage: gpu-qp status [--run NAME] [section flags...] [PHASE...]
-       gpu-qp start  (--run NAME | --check) [--upgrade-lib] [--allow-host-change] [--phases "P1 [P2...]"] [PHASE...]
-       gpu-qp resume [--run NAME [--phases "P1 [P2...]"]] [--allow-host-change] [--dry-run]
-       gpu-qp stop   [--run NAME] [--now]
-       gpu-qp close  --run NAME
-       gpu-qp stop   (--by TIME | --cancel)
-       gpu-qp runs
-       gpu-qp fetch  --run NAME [--full]
-       gpu-qp fingerprint
-       gpu-qp side check DIR
-EOF2
+  {
+    [ -z "${UMSG:-}" ] || echo "gpu-qp ${command:+$command: }$UMSG"
+    while IFS= read -r line; do printf '%-6s %s\n' "$first" "$line"; first=''; done < <(synopsis "${command:-}")
+    echo "full text: gpu-qp help ${command:-COMMAND}"
+  } >&"$fd"
   exit "${1:-2}"
+}
+usage_bad() { UMSG=$1; usage 2; }
+cmd_synopsis() { synopsis "$@"; }
+
+# _closest WORD CANDIDATE...: the candidate WORD starts or most resembles (empty when none); the dispatcher uses it too.
+cmd_closest() {
+  python3 -c 'import difflib, sys
+w, c = sys.argv[1], sys.argv[2:]
+m = [x for x in c if len(w) > 1 and x.startswith(w)] or difflib.get_close_matches(w, c, 1, 0.65)
+print(m[0] if m else "")' "$@" 2> /dev/null || true
+}
+
+# bad_arg ARG: an unknown option or argument of the current command, with the closest option it has.
+bad_arg() {
+  local hint
+  # shellcheck disable=SC2046  # one word per option
+  hint=$(cmd_closest "$1" $(synopsis "${command:-}" | grep -o -- '--[a-z-]*' | sort -u))
+  usage_bad "unknown argument: $1${hint:+ (did you mean $hint?)}"
 }
 
 NL=$'\n'
@@ -241,18 +269,18 @@ cmd_start() {
   local run='' check=0 upgrade=0 phases=() first=1 tsv out err sel='' ALLOW_HOST=''
   while [ $# -gt 0 ]; do
     case $1 in
-      --run) [ $# -ge 2 ] || usage; run=$2; shift ;;
+      --run) [ $# -ge 2 ] || usage_bad "--run needs a run name"; run=$2; shift ;;
       --check) check=1 ;;
       --upgrade-lib) upgrade=1 ;;
       --allow-host-change) ALLOW_HOST=1 ;;
-      --phases) [ $# -ge 2 ] || usage; sel=$2; shift ;;
-      -*) usage ;;
+      --phases) [ $# -ge 2 ] || usage_bad '--phases needs a quoted phase list, e.g. --phases "C2 C2H"'; sel=$2; shift ;;
+      -*) bad_arg "$1" ;;
       *) phases+=("$1") ;;
     esac
     shift
   done
   if [ "$check" -eq 1 ]; then preflight check "${run:+$GPU_QP_BENCH_ROOT/$run}"; exit $?; fi
-  [ -n "$run" ] || { echo "start needs --run NAME (or --check)" >&2; usage; }
+  [ -n "$run" ] || usage_bad "needs --run NAME (or --check for the preflight only)"
   [ -O "$GPU_QP_BENCH_ROOT" ] || die "run as the bench owner (a start by another user leaves unreadable trees)"
   [ "$run" = pilot ] && die "legacy run, read-only"
   valid_run_name "$run" || { echo "invalid run name: $run" >&2; exit 2; }
@@ -397,16 +425,16 @@ cmd_stop() {
   local run='' now_flag=0 by='' cancel=0 state a_run='' a_pid='' epoch
   while [ $# -gt 0 ]; do
     case $1 in
-      --run) [ $# -ge 2 ] || usage; run=$2; shift ;;
+      --run) [ $# -ge 2 ] || usage_bad "--run needs a run name"; run=$2; shift ;;
       --now) now_flag=1 ;;
-      --by) [ $# -ge 2 ] || usage; by=$2; shift ;;
+      --by) [ $# -ge 2 ] || usage_bad '--by needs a time, e.g. --by "fri 20:30"'; by=$2; shift ;;
       --cancel) cancel=1 ;;
-      *) usage ;;
+      *) bad_arg "$1" ;;
     esac
     shift
   done
-  [ $((now_flag + cancel + (${#by} > 0 ? 1 : 0))) -le 1 ] || usage
-  [ -z "$run" ] || { [ "$cancel" -eq 0 ] && [ -z "$by" ]; } || usage
+  [ $((now_flag + cancel + (${#by} > 0 ? 1 : 0))) -le 1 ] || usage_bad "--now, --by and --cancel exclude each other"
+  [ -z "$run" ] || { [ "$cancel" -eq 0 ] && [ -z "$by" ]; } || usage_bad "--by and --cancel are host-wide: they take no --run"
   if [ "$cancel" -eq 1 ]; then
     kill_pidfile "$GPU_QP_BENCH_ROOT/stop.by"
     cancel_waiters
@@ -452,12 +480,12 @@ cmd_close() {
   local run=''
   while [ $# -gt 0 ]; do
     case $1 in
-      --run) [ $# -ge 2 ] || usage; run=$2; shift ;;
-      *) usage ;;
+      --run) [ $# -ge 2 ] || usage_bad "--run needs a run name"; run=$2; shift ;;
+      *) bad_arg "$1" ;;
     esac
     shift
   done
-  [ -n "$run" ] || { echo "close needs --run NAME" >&2; usage; }
+  [ -n "$run" ] || usage_bad "needs --run NAME (gpu-qp runs lists the names)"
   [ "$run" != pilot ] || die "legacy run, read-only"
   resolve_run "$run" || exit $?
   [ -f "$RUN_DIR/lib/supervise.sh" ] || die "legacy run, read-only"
@@ -490,10 +518,15 @@ cmd_pending() {
 
 cmd_runs() {
   local name dir phases state done_n expected note age cur p d u f
-  [ $# -eq 0 ] || usage
+  [ $# -le 1 ] || usage_bad "takes at most one run name"
+  if [ $# -eq 1 ] && ! known_runs | grep -qx -- "$1"; then
+    echo "unknown run: $1 (known: $(known_runs | paste -sd' ' -))" >&2
+    exit 2
+  fi
   cur=$(readlink "$GPU_QP_BENCH_ROOT/current" 2> /dev/null)
   printf 'NAME\tSTATE\tDONE\tEXPECTED\tCURRENT\tNOTE\n'
   for name in $(known_runs); do
+    [ $# -eq 0 ] || [ "$name" = "$1" ] || continue
     if [ "$name" = pilot ]; then dir=$GPU_QP_BENCH_ROOT; else dir=$GPU_QP_BENCH_ROOT/$name; fi
     phases=$(run_phases "$dir")
     state=$(run_state "$dir")
@@ -523,13 +556,13 @@ cmd_fetch() {
   local run='' full=0 root=$GPU_QP_BENCH_ROOT members=() excl=() f d rc
   while [ $# -gt 0 ]; do
     case $1 in
-      --run) [ $# -ge 2 ] || usage; run=$2; shift ;;
+      --run) [ $# -ge 2 ] || usage_bad "--run needs a run name"; run=$2; shift ;;
       --full) full=1 ;;
-      *) usage ;;
+      *) bad_arg "$1" ;;
     esac
     shift
   done
-  [ -n "$run" ] || { echo "fetch needs --run NAME" >&2; usage; }
+  [ -n "$run" ] || usage_bad "needs --run NAME (gpu-qp runs lists the names)"
   resolve_run "$run" || exit $?
   if [ "$RUN" = pilot ]; then
     for f in A A2 B C H S out; do [ -d "$root/$f" ] && members+=("$f"); done
@@ -585,15 +618,15 @@ cmd_resume() {
   local -A cells
   while [ $# -gt 0 ]; do
     case $1 in
-      --run) [ $# -ge 2 ] || usage; run=$2; shift ;;
-      --phases) [ $# -ge 2 ] || usage; sel=$2; shift ;;
+      --run) [ $# -ge 2 ] || usage_bad "--run needs a run name"; run=$2; shift ;;
+      --phases) [ $# -ge 2 ] || usage_bad '--phases needs a quoted phase list, e.g. --phases "C2"'; sel=$2; shift ;;
       --dry-run) dry=1 ;;
       --allow-host-change) allow=1 ;;
-      *) usage ;;
+      *) bad_arg "$1" ;;
     esac
     shift
   done
-  [ -z "$sel" ] || [ -n "$run" ] || { echo "resume: --phases needs --run NAME" >&2; usage; }
+  [ -z "$sel" ] || [ -n "$run" ] || usage_bad "--phases needs --run NAME"
   if [ "$dry" -eq 0 ]; then
     exec 8> "$GPU_QP_BENCH_ROOT/.resume.lock"
     flock -n 8 || die "another resume is running"
@@ -676,18 +709,18 @@ cmd_resume() {
   done
 }
 
-cmd_fingerprint() { [ $# -eq 0 ] || usage; exec bash "$HERE/fingerprint.sh"; }
+cmd_fingerprint() { [ $# -eq 0 ] || usage_bad "takes no arguments"; exec bash "$HERE/fingerprint.sh"; }
 
 # side check DIR: side.py reads the live bench state itself and receives the bench.env values through the environment.
 cmd_side() {
-  [ "${1:-}" = check ] && [ $# -eq 2 ] || usage
+  [ "${1:-}" = check ] && [ $# -eq 2 ] || usage_bad "only 'side check DIR' exists (DIR: the side checkout)"
   export GPU_QP_HOME GPU_QP_SOURCE GPU_QP_BENCH_ROOT GPU_QP_MIN_FREE_GB GPU_QP_SIDE_MARGIN_GB GPU_QP_PROTECTED_IMAGES
   exec python3 "$HERE/side.py" "$@"
 }
 
 # holder: rc 0 and the run name (or `unknown run`) while the lock is held or a bench process lives.
 cmd_holder() {
-  [ $# -eq 0 ] || usage
+  [ $# -eq 0 ] || usage_bad "takes no arguments"
   if lock_held; then lock_holder; return 0; fi
   if pgrep -f "$BENCH_PROC_RE" > /dev/null; then echo "unknown run"; return 0; fi
   return 1
@@ -702,6 +735,6 @@ case "$command" in
       case $a in -h | --help) usage 0 ;; esac
     done
     "cmd_$command" "$@" ;;
-  _stop_at | _start_after | _pending) "cmd${command}" "$@" ;;
-  *) usage ;;
+  _stop_at | _start_after | _pending | _closest | _synopsis) "cmd${command}" "$@" ;;
+  *) usage_bad "unknown command (or none)" ;;
 esac

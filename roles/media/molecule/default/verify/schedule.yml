@@ -9,6 +9,10 @@
     that:
       - "'Media nightly sync' in media_crontab.stdout"
       - "'Media weekly retag' in media_crontab.stdout"
+      - "'Media housekeeping' in media_crontab.stdout"
+      # the live database's WAL must never match the backup cleanup
+      - "\"! -name '*-wal'\" in media_crontab.stdout"
+      - "'! -name .stfolder' in media_crontab.stdout"
       - "'/usr/local/bin/media-sync --retag' in media_crontab.stdout"
       # The weekly apply runs on Sunday after the restic job and before the weekly retag.
       - "'0 4 * * 0 /usr/local/bin/media-sync --apply' in media_crontab.stdout"
@@ -25,3 +29,11 @@
   vars:
     item_expected: {is-active: active, is-enabled: enabled}
   loop: [is-active, is-enabled]
+
+- name: Dry-run the pipeline log rotation
+  # logrotate -d parses the file and reports what it would do; a syntax error or a refused
+  # directory (the su line) fails it.
+  ansible.builtin.command: logrotate -d /etc/logrotate.d/media
+  register: media_logrotate
+  changed_when: false
+  failed_when: media_logrotate.rc != 0 or 'error' in media_logrotate.stderr | lower

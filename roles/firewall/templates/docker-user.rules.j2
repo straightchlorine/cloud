@@ -1,0 +1,16 @@
+{# Docker DNATs published ports through FORWARD, so ufw's INPUT rules never see them. DOCKER-USER runs first, and
+   after DNAT the destination port is the container's, so the match uses the conntrack original destination. #}
+{% set ns = namespace(drops=[]) %}
+*filter
+:DOCKER-USER - [0:0]
+-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+{% for r in firewall_rules if r.src is defined and r.port is defined and (r.rule if r.rule is defined else 'allow') == 'allow' %}
+{% set proto = r.proto if r.proto is defined else 'tcp' %}
+-A DOCKER-USER -i {{ primary_interface }} -p {{ proto }} -s {{ r.src }} -m conntrack --ctorigdstport {{ r.port }} -j RETURN
+{% set ns.drops = ns.drops + [proto ~ ' ' ~ r.port] %}
+{% endfor %}
+{% for d in ns.drops | unique %}
+-A DOCKER-USER -i {{ primary_interface }} -p {{ d.split()[0] }} -m conntrack --ctorigdstport {{ d.split()[1] }} -j DROP
+{% endfor %}
+-A DOCKER-USER -j RETURN
+COMMIT

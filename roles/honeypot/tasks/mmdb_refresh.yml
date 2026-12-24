@@ -9,6 +9,24 @@
   become: true
   no_log: true
 
+- name: Check the stack ships the MaxMind fetch script
+  ansible.builtin.stat:
+    path: "{{ honeypot_stack_dir }}/scripts/fetch-mmdb.sh"
+  register: honeypot_fetch_mmdb_src
+
+- name: Install a root-owned copy of the MaxMind fetch script
+  # The timer runs as root and the stack dir is writable by the release workflow.
+  # The stack deploys after this role, so the first run may find no script; a re-run installs it.
+  ansible.builtin.copy:
+    src: "{{ honeypot_stack_dir }}/scripts/fetch-mmdb.sh"
+    remote_src: true
+    dest: /usr/local/sbin/honeywatch-fetch-mmdb
+    owner: root
+    group: root
+    mode: '0755'
+  become: true
+  when: honeypot_fetch_mmdb_src.stat.exists
+
 - name: Install the MaxMind refresh timer job
   ansible.builtin.include_tasks:
     file: timer_job.yml

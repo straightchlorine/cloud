@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Honeywatch daily backup: pg_dumpall -> gzip -> age -> rclone rcat to Cloudflare
-# R2 in a single pipeline; nothing large lands on disk.
+# Honeywatch daily backup: pg_dumpall -> gzip -> age -> rclone copyto Cloudflare
+# R2 from a verified staging file.
 #
 # Only the public age recipient lives on this host, so a compromised host can
 # upload new backups but can never decrypt existing ones.
@@ -85,37 +85,40 @@ echo "honeywatch-backup: starting ${key}"
 
 # --clean --if-exists makes a restore drop existing objects first.
 # --no-role-passwords keeps role password hashes out of the dump, so a restore must re-seed them.
-# PIPESTATUS is checked because when pg_dumpall dies mid-stream, gzip, age and rclone see a clean
-# end of input and upload a truncated object as the newest key. Any non-zero stage therefore
-# deletes that object, and errexit is off so the cleanup can run.
-set +e
+# The R2 token cannot delete, so a truncated upload could never be removed and would be the newest key.
+# The dump is therefore staged in the unit's PrivateTmp and verified before anything is uploaded.
+# shortcut: staging needs free space for the compressed dump, move to a streaming upload if it outgrows /tmp.
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
 docker exec -i "$POSTGRES_CONTAINER" \
         pg_dumpall -U "$POSTGRES_USER" \
             --clean --if-exists --no-role-passwords \
-    | gzip -9 \
-    | age -R "$AGE_RECIPIENT_FILE" \
-    | rclone rcat "r2:${R2_BUCKET}/${key}"
-pipe_status=("${PIPESTATUS[@]}")
-set -e
-
-for idx in "${!pipe_status[@]}"; do
-    if [ "${pipe_status[$idx]}" -ne 0 ]; then
-        echo "honeywatch-backup: pipeline stage ${idx} failed (exit ${pipe_status[$idx]}); deleting partial object ${key}" >&2
-        rclone delete "r2:${R2_BUCKET}/${key}" 2>/dev/null \
-            || echo "honeywatch-backup: WARNING - could not delete partial object ${key}; verify R2 manually" >&2
-        exit 1
-    fi
-done
-
-echo "honeywatch-backup: uploaded ${key}"
-
-# Reading the stored size back from R2 also proves the object is listable after the upload.
-uploaded_bytes="$(rclone lsl "r2:${R2_BUCKET}/${key}" 2>/dev/null | awk '{print $1}')"
-if [ -n "$uploaded_bytes" ]; then
-    uploaded_size="$(numfmt --to=iec "$uploaded_bytes" 2>/dev/null || echo "${uploaded_bytes}B")"
-else
-    uploaded_size="size unknown"
+    | gzip -9 > "$stage/dump.sql.gz" \
+    || { echo "honeywatch-backup: dump pipeline failed; nothing uploaded" >&2; exit 1; }
+# pg_dumpall ends a complete dump with this marker line.
+if ! gzip -t "$stage/dump.sql.gz" \
+        || ! gzip -dc "$stage/dump.sql.gz" | tail -n 5 | grep -q '^-- PostgreSQL database cluster dump complete'
+then
+    echo "honeywatch-backup: dump is truncated or corrupt; nothing uploaded" >&2
+    exit 1
 fi
+age -R "$AGE_RECIPIENT_FILE" -o "$stage/dump.sql.gz.age" "$stage/dump.sql.gz"
+local_bytes="$(stat -c %s "$stage/dump.sql.gz.age")"
+if [ "$local_bytes" -le 0 ]; then
+    echo "honeywatch-backup: encrypted dump is empty; nothing uploaded" >&2
+    exit 1
+fi
+
+rclone copyto "$stage/dump.sql.gz.age" "r2:${R2_BUCKET}/${key}"
+
+# The stored size must equal the local file. A mismatch cannot be deleted with this token, so it fails loudly.
+uploaded_bytes="$(rclone lsl "r2:${R2_BUCKET}/${key}" 2>/dev/null | awk '{print $1}')"
+if [ "$uploaded_bytes" != "$local_bytes" ]; then
+    echo "honeywatch-backup: remote size '${uploaded_bytes}' != local ${local_bytes} for ${key}; do not restore it" >&2
+    exit 1
+fi
+uploaded_size="$(numfmt --to=iec "$uploaded_bytes" 2>/dev/null || echo "${uploaded_bytes}B")"
+echo "honeywatch-backup: uploaded ${key}"
 
 # Delete objects under the prefix that are older than RETENTION_DAYS, which was validated above.
 # A token without Object Delete scope only makes this step warn, and the upload stands.

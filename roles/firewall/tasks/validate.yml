@@ -35,3 +35,22 @@
             and '22' not in firewall_ports | map('string') | list)
     fail_msg: "firewall_ssh_sources is set, so port 22 must not be in firewall_common_ports or firewall_ports"
     success_msg: "[OK] no port list reopens SSH"
+
+- name: Validate that source-restricted rules can be mirrored into DOCKER-USER
+  when: firewall_docker_user_filter | bool
+  vars:
+    firewall_restricted_rules: >-
+      {{ firewall_rules | selectattr('src', 'defined') | selectattr('port', 'defined') | list }}
+  ansible.builtin.assert:
+    that:
+      - firewall_restricted_rules | map(attribute='proto', default='tcp') | difference(['tcp', 'udp']) | length == 0
+      - >-
+        firewall_restricted_rules | map(attribute='port') | map('string')
+        | reject('match', '^[0-9]{1,5}(:[0-9]{1,5})?\\Z') | list | length == 0
+      - >-
+        firewall_restricted_rules | map(attribute='src') | map('string')
+        | reject('match', '^[0-9]{1,3}([.][0-9]{1,3}){3}(/[0-9]{1,2})?\\Z') | list | length == 0
+    fail_msg: >-
+      with firewall_docker_user_filter, firewall_rules entries that set src and port need proto tcp or udp,
+      a numeric port or range and an IPv4 src
+    success_msg: "[OK] source-restricted rules can be mirrored into DOCKER-USER"

@@ -13,6 +13,23 @@
     msg: "No unmounted secondary drive found."
   when: not common_optional_drive_present
 
+- name: Refresh the fstab entry of the already mounted drive
+  # Older runs wrote the entry by device path and without nofail.
+  # The mount module matches on the path, so this replaces the entry; state present leaves the live mount alone.
+  ansible.posix.mount:
+    path: "{{ dns_optional_drive_mount_path }}"
+    src: "UUID={{ dns_optional_drive_active_mount.uuid }}"
+    fstype: "{{ dns_optional_drive_active_mount.fstype }}"
+    opts: "{{ dns_optional_drive_mount_options }}"
+    state: present
+  become: true
+  vars:
+    dns_optional_drive_active_mount: >-
+      {{ ansible_facts.mounts | selectattr('mount', 'equalto', dns_optional_drive_mount_path) | first }}
+  when:
+    - ansible_facts.mounts | selectattr('mount', 'equalto', dns_optional_drive_mount_path) | list | length > 0
+    - dns_optional_drive_active_mount.uuid | default('N/A') != 'N/A'
+
 - name: Use the optional attached drive
   when: common_optional_drive_present
   block:
@@ -105,12 +122,21 @@
         mode: "0755"
       become: true
 
+    - name: Read the optional drive filesystem UUID
+      # A USB disk that resets re-enumerates under a new name (sda -> sdb), so fstab must not name the device.
+      ansible.builtin.command: "blkid -s UUID -o value {{ dns_optional_drive_target }}"
+      become: true
+      register: dns_optional_drive_uuid
+      changed_when: false
+      failed_when: dns_optional_drive_uuid.rc != 0 or dns_optional_drive_uuid.stdout | length == 0
+
     - name: Mount the optional drive
+      # nofail keeps a missing drive from dropping the Pi into emergency mode.
       ansible.posix.mount:
         path: "{{ dns_optional_drive_mount_path }}"
-        src: "{{ dns_optional_drive_target }}"
+        src: "UUID={{ dns_optional_drive_uuid.stdout }}"
         fstype: "{{ dns_optional_drive_filesystem }}"
-        opts: "defaults,noatime,errors=remount-ro"
+        opts: "{{ dns_optional_drive_mount_options }}"
         state: mounted
       become: true
 

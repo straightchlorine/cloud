@@ -1,0 +1,40 @@
+---
+- name: Verify backup teardown
+  hosts: all
+  become: true
+  tasks:
+    - name: Assert the refusal ran
+      vars:
+        molecule_case_ids: [unconfirmed]
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_markers.yml"
+
+    - name: Assert the coordinator is gone and the look-alikes remain
+      vars:
+        molecule_paths:
+          - { path: /etc/systemd/system/backup-coordinator.service, state: absent }
+          - { path: /etc/systemd/system/backup-coordinator.timer, state: absent }
+          - { path: /etc/systemd/system/backup-standalone.service, state: absent }
+          - { path: /etc/systemd/system/repository-check.service, state: absent }
+          - { path: /etc/systemd/system/timers.target.wants/backup-coordinator.timer, state: absent }
+          - { path: /opt/backup, state: absent }
+          - { path: /opt/enterprise-backup, state: absent }
+          - { path: /etc/sudoers.d/backup-user, state: absent }
+          - { path: /usr/local/bin/restic, state: absent }
+          - { path: /etc/systemd/system/dpkg-db-backup.service, state: file }
+          - { path: /etc/sudoers.d/ansible-backup, state: file, mode: "0440" }
+      ansible.builtin.include_tasks: "{{ lookup('env', 'MOLECULE_SHARED') }}/assert_paths.yml"
+
+    - name: Read the backup account and the fuse configuration
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - getent passwd backup
+        - cat /etc/fuse.conf
+      register: molecule_state
+      changed_when: false
+
+    - name: Assert the account is back to stock and the fuse line is gone
+      ansible.builtin.assert:
+        that:
+          - molecule_state.results[0].stdout.split(':')[5:7] == ['/var/backups', '/usr/sbin/nologin']
+          - molecule_state.results[1].stdout is not search('^user_allow_other', multiline=True)
+        quiet: true

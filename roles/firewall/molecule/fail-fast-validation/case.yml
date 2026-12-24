@@ -13,6 +13,8 @@
         firewall_ssh_sources: "{{ molecule_case.firewall_ssh_sources }}"
         firewall_common_ports: "{{ molecule_case.firewall_common_ports }}"
         firewall_ports: "{{ molecule_case.firewall_ports }}"
+        firewall_rules: "{{ molecule_case.firewall_rules }}"
+        firewall_docker_user_filter: "{{ molecule_case.firewall_docker_user_filter }}"
 
     - name: Fail when validation passed
       ansible.builtin.fail:

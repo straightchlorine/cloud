@@ -54,6 +54,9 @@ export FAKE_INSPECT+=$'\nqpside-x /qpside-x-web-1 sha256:sss running 2026-10-02T
 export FAKE_VOLUMES+=$'\nqpside-x_data'
 export FAKE_NETWORKS+=$'\nn2 qpside-x_default'
 check "fingerprint: side stack is invisible" "$(changed)" ""
+# the dev image of `gpu-qp test` is test scaffolding, not part of the benchmark environment
+export FAKE_IMAGES+=$'\nquantum-pipeline:dev sha256:ddd'
+check "fingerprint: dev image is invisible" "$(changed)" ""
 mkdir -p "$B/t/lib"
 : > "$B/t/lib/override.yml"
 check "fingerprint: a run's lib shows in bench" "$(changed)" "bench FINGERPRINT"
