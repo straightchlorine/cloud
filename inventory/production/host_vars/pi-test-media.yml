@@ -1,8 +1,14 @@
 ---
 device_type: rpi3b
 
+# SSH is open to these sources only. A source missing here locks that machine out.
+firewall_ssh_sources:
+  - 192.168.100.20  # Ansible controller
+  - 100.64.0.5      # the controller over Tailscale
+  - 192.168.100.10  # station-arch, read-only checks
+  - "{{ hostvars['supervisor-wyse'].ansible_host }}"  # backup supervisor's sshfs pull and watchdog
+
 firewall_common_ports:
-  - {port: 22, comment: "SSH"}
   - {port: 4545, comment: "Navidrome"}
 
 # Makes the src of firewall_rules apply to Docker-published ports too. Enabled here first to prove the ufw reload;

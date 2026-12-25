@@ -5,7 +5,7 @@ vault_honeypot_r2_bucket: "molecule-bucket"
 vault_honeypot_r2_endpoint: "https://molecule.r2.cloudflarestorage.com"
 vault_honeypot_r2_access_key_id: "molecule-access-key"
 vault_honeypot_r2_secret_access_key: "molecule-secret-key"
-vault_honeypot_age_recipient: "age1moleculetestrecipientvalue"
+vault_honeypot_age_recipient: "age1pq1moleculetestrecipientvalue"
 vault_honeypot_maxmind_account_id: "molecule-account"
 vault_honeypot_maxmind_license_key: "molecule-license"
 

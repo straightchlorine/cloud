@@ -130,10 +130,11 @@ vault_honeypot_r2_endpoint: "https://your-account-id.r2.cloudflarestorage.com"
 vault_honeypot_r2_access_key_id: "your-r2-access-key-id"
 vault_honeypot_r2_secret_access_key: "your-r2-secret-access-key"
 
-# age PUBLIC recipient only (age-keygen -o backup.age.key, generated OFFLINE).
+# Post-quantum age PUBLIC recipient only (age-keygen -pq -o backup.age.key, generated
+# OFFLINE). Same key as the fleet repo: base/state-backup/recipient.txt there.
 # The private identity must never be stored here or on the honeypot - it is the
 # only thing that can decrypt the R2 dumps.
-vault_honeypot_age_recipient: "age1your-public-recipient-key"
+vault_honeypot_age_recipient: "age1pq1your-public-recipient-key"
 
 # MaxMind GeoLite2 (https://www.maxmind.com/en/accounts/<id>/license-key)
 vault_honeypot_maxmind_account_id: "your-maxmind-account-id"

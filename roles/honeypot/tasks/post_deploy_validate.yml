@@ -227,8 +227,11 @@
   when: honeypot_auto_updates_reboot == 'when-needed'
   tags: [post_validation]
 
-- name: Confirm the age recipient is installed and public
-  ansible.builtin.command: "grep -c '^age1' {{ honeypot_backup_age_recipient_file }}"
+- name: Confirm the installed age can encrypt to the recipient
+  # age before 1.3.0 does not know post-quantum recipients.
+  ansible.builtin.command: >-
+    age -R {{ honeypot_backup_age_recipient_file }} -o /dev/null
+    {{ honeypot_backup_age_recipient_file }}
   become: true
   changed_when: false
   when: honeypot_backup_enabled

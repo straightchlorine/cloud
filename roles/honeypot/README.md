@@ -25,8 +25,9 @@ retention window that would delete the backup just uploaded.
 1. `tailscale up --login-server=https://vpn.codextechnologies.org` with a Headscale preauth key tagged
    `tag:honeypot` (re-running over the connected interface can drop the session). The role installs `tailscaled`;
    post-deploy fails if the interface is not in the zone.
-2. Age key pair: generate offline (`age-keygen -o backup.age.key`), put only the `age1...` line in
-   `vault_honeypot_age_recipient`. Losing the private identity makes every R2 dump unrecoverable.
+2. Age key: put the public `age1pq1...` line of the fleet repo's `base/state-backup/recipient.txt` in
+   `vault_honeypot_age_recipient`, so one offline identity decrypts every R2 backup. Only post-quantum recipients are
+   accepted (a new pair: `age-keygen -pq -o backup.age.key`). Losing the identity makes every dump unrecoverable.
 3. The `deploy` user and its authorized key (the account Ansible connects as).
 
 ## First bootstrap

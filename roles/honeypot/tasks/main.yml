@@ -92,8 +92,9 @@
   ansible.builtin.include_tasks:
     file: notify.yml
     apply:
-      tags: [honeypot, notifications]
-  tags: [honeypot, notifications]
+      tags: [honeypot, notifications, backup, mmdb]
+  # The backup and mmdb jobs call the helper this installs, so their tags must bring it along.
+  tags: [honeypot, notifications, backup, mmdb]
 
 - name: Configure the encrypted Postgres backup timer
   ansible.builtin.include_tasks:

@@ -18,6 +18,13 @@ teardown_protected: false
 # The monitoring role uses it as the scrape label in roles/monitoring/templates/prometheus.yml.j2.
 prometheus_role: "gpu-qp"
 
+# SSH is open to these sources only. A source missing here locks that machine out.
+firewall_ssh_sources:
+  - 192.168.100.20  # Ansible controller
+  - 100.64.0.5      # the controller over Tailscale
+  - 192.168.100.10  # station-arch, read-only checks
+  - "{{ hostvars['supervisor-wyse'].ansible_host }}"  # backup supervisor's sshfs pull and watchdog
+
 # The exporter role opens its port only to primary_network_cidr, which is this host's own subnet.
 # The monitoring host is on another subnet, so it is allowed explicitly.
 firewall_rules:

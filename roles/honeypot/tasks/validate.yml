@@ -20,7 +20,7 @@
       - {var: "vault_honeypot_r2_bucket", value: "your-honeywatch-r2-bucket"}
       - {var: "vault_honeypot_r2_access_key_id", value: "your-r2-access-key-id"}
       - {var: "vault_honeypot_r2_secret_access_key", value: "your-r2-secret-access-key"}
-      - {var: "vault_honeypot_age_recipient", value: "age1your-public-recipient-key"}
+      - {var: "vault_honeypot_age_recipient", value: "age1pq1your-public-recipient-key"}
       - {var: "vault_honeypot_maxmind_license_key", value: "your-maxmind-license-key"}
       - {var: "vault_honeypot_ntfy_token", value: "tk_your-write-only-ntfy-token"}
       - {var: "vault_honeypot_r2_endpoint", value: "https://your-account-id.r2.cloudflarestorage.com"}
@@ -77,17 +77,18 @@
   when: honeypot_ssh_port | int == honeypot_cowrie_public_port | int
   tags: [validation]
 
-- name: Validate the age recipient is a public key, not a private identity
+- name: Validate the age recipient is a post-quantum public key
   # A private identity (AGE-SECRET-KEY-...) here would put the only key that can
   # decrypt the R2 dumps on a host that may be compromised.
-  # `age -R` would also reject it at run time.
+  # A classical X25519 key (age1... without pq1) would leave the dumps open to
+  # record-now, decrypt-later.
   ansible.builtin.fail:
     msg: >-
-      vault_honeypot_age_recipient must be an age PUBLIC recipient starting
-      with 'age1'. The matching private identity must never reach this host.
+      vault_honeypot_age_recipient must be a post-quantum age PUBLIC recipient starting
+      with 'age1pq1'. The matching private identity must never reach this host.
   when:
     - honeypot_backup_enabled
-    - not (vault_honeypot_age_recipient | string).startswith('age1')
+    - not (vault_honeypot_age_recipient | string).startswith('age1pq1')
   tags: [validation]
 
 - name: Validate the backup retention window is a positive number of days
