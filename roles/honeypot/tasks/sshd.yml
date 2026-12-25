@@ -9,7 +9,7 @@
     group: root
     mode: '0644'
   become: true
-  notify: Reload sshd
+  notify: Reload sshd (honeypot)
 
 - name: Remove the stale 99-hardening.conf drop-in
   # The role's own drop-in must be the only one in effect, so no other copy can show settings
@@ -18,7 +18,7 @@
     path: /etc/ssh/sshd_config.d/99-hardening.conf
     state: absent
   become: true
-  notify: Reload sshd
+  notify: Reload sshd (honeypot)
 
 - name: Validate the sshd configuration
   # This runs before handlers flush, so a broken config aborts the play while the old sshd still serves.
