@@ -23,7 +23,7 @@ check "runs a b: one name at most" "$(refused cli runs a b | cut -c1-4)" "rc=2"
 # 2. the synopsis of the command asked about, not of every command
 check "synopsis: start" "$(cli _synopsis start | cut -c1-15)" "gpu-qp start  ("
 check "synopsis: stop has two lines" "$(cli _synopsis stop | wc -l | tr -d ' ')" "2"
-check "synopsis: no command lists all" "$(cli _synopsis | wc -l | tr -d ' ')" "10"
+check "synopsis: no command lists all" "$(cli _synopsis | wc -l | tr -d ' ')" "9"
 
 # 3. an unknown or incomplete argument: the message, the command's usage line, the pointer, rc 2
 out=$(cli start --chek 2>&1); rc=$?
@@ -36,7 +36,7 @@ check "stop --now --cancel" "$(refused cli stop --now --cancel | sed 's/ usage:.
 check "fetch --run: needs a name" "$(refused cli fetch --run | sed 's/ usage:.*//')" "rc=2 gpu-qp fetch: --run needs a run name"
 check "resume --dry: prefix of --dry-run" "$(refused cli resume --dry | sed 's/ usage:.*//')" "rc=2 gpu-qp resume: unknown argument: --dry (did you mean --dry-run?)"
 check "status --hots" "$(refused cli status --hots | sed 's/ options:.*//')" "rc=2 gpu-qp status: unknown option: --hots (did you mean --host?)"
-check "no command: usage lists every command" "$(cli 2>&1 | grep -c '^ \{7\}gpu-qp \|^usage: gpu-qp ')" "10"
+check "no command: usage lists every command" "$(cli 2>&1 | grep -c '^ \{7\}gpu-qp \|^usage: gpu-qp ')" "9"
 
 # 4. -h on a command prints its synopsis on stdout with rc 0 (the dispatcher prints the full text itself)
 check "start -h" "$(cli start -h 2> /dev/null | grep -c 'gpu-qp start')" "1"

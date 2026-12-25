@@ -15,7 +15,7 @@
         mode: "0755"
 
     - name: Install procps and git
-      # The deploy guard and the installed suite need pgrep, and test_side.sh builds a real git checkout.
+      # The deploy guard and the installed suite need pgrep; test_fingerprint.sh and test_tool.sh build git checkouts.
       ansible.builtin.apt:
         name: [procps, git]
         state: present

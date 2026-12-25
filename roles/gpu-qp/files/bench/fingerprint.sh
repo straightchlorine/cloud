@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # fingerprint.sh (via `gpu-qp fingerprint`): a read-only digest of the benchmark environment. One
-# line per section, "NAME HASH16", then "FINGERPRINT HASH16". Containers, images, volumes and
-# networks of side stacks (project qpside-*) are left out, so a side stack that is up does not
-# change it. Writes nothing, not even the checkout's .git/index. Compare two runs with diff.
+# line per section, "NAME HASH16", then "FINGERPRINT HASH16". Writes nothing, not even the
+# checkout's .git/index. Compare two runs with diff.
 # shellcheck disable=SC2329  # the sec_* functions are called as "sec_$name"
 set -u
 
@@ -10,7 +9,6 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=env.sh
 . "$HERE/env.sh"
 S=$GPU_QP_SOURCE B=$GPU_QP_BENCH_ROOT L=$HERE
-SIDE='(^|/|:)qpside'
 PROJECT='{{index .Config.Labels "com.docker.compose.project"}}'
 
 sec_checkout() {
@@ -24,23 +22,23 @@ sec_checkout() {
 }
 
 sec_images() {
-  # The dev image of `gpu-qp test` is test scaffolding: building it must not change the fingerprint.
-  docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -v '<none>' | grep -Ev "$SIDE" \
-    | grep -vF "${GPU_QP_DEV_IMAGE:-quantum-pipeline:dev} " | sort
+  # The dev images of `gpu-qp test` (one tag per lock file) are test scaffolding: building one must not change the fingerprint.
+  docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -v '<none>' \
+    | awk -v dev="${GPU_QP_DEV_IMAGE:-quantum-pipeline:dev}" 'index($1 "-", dev "-") != 1' | sort
 }
 
 sec_containers() {
   docker ps -aq --no-trunc | xargs -r docker inspect --format \
     "$PROJECT {{.Name}} {{.Image}} {{.State.Status}} {{.State.StartedAt}} {{index .Config.Labels \"com.docker.compose.config-hash\"}} {{.NetworkSettings.Ports}}" \
-    | grep -v '^qpside-' | sort
+    | sort
 }
 
 sec_volumes() {
-  docker volume ls -q | grep -v '^qpside-' | sort | xargs -r docker volume inspect --format '{{.Name}} {{.CreatedAt}}'
+  docker volume ls -q | sort | xargs -r docker volume inspect --format '{{.Name}} {{.CreatedAt}}'
 }
 
 sec_networks() {
-  docker network ls --no-trunc --format '{{.ID}} {{.Name}}' | awk '$2 !~ /^qpside-/' | sort -k2
+  docker network ls --no-trunc --format '{{.ID}} {{.Name}}' | sort -k2
 }
 
 sec_gpuqp() {

@@ -18,7 +18,6 @@ gpu_qp_bench_files:
   - lanes.tsv
   - phase.sh
   - sample.sh
-  - side.py
   - status.sh
   - supervise.sh
 

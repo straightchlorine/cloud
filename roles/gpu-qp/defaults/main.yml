@@ -13,11 +13,6 @@ gpu_qp_log_path: "{{ gpu_qp_home }}/logs"
 gpu_qp_bench_path: "{{ gpu_qp_home }}/bench"
 # Minimum free disk in GB for the `start` preflight and before each phase, below which the run is blocked:disk.
 gpu_qp_bench_min_free_gb: 10
-# Extra free GB on / beyond the floor that `gpu-qp side check DIR` requires before a side stack builds.
-gpu_qp_side_margin_gb: 5
-# Space-separated images a side checkout must not retag.
-# `gpu-qp side check` fails a service that has a build: section and names one of these or any ml-* image.
-gpu_qp_protected_images: "quantum-pipeline:cpu quantum-pipeline:gpu quantum-pipeline-spark:4.0.2-python3.12"
 
 # pciutils provides lspci, for inspecting the GPU and passthrough by hand.
 # poppler-utils provides pdftotext, which `gpu-qp matrix` runs on a case's PDF to check its text.
@@ -122,8 +117,8 @@ gpu_qp_smoke_test_molecule_index: 0
 gpu_qp_smoke_test_max_iterations: 2
 
 # --- Development environment for `gpu-qp test`, `gate` and `py` ----------------
-# `gpu-qp test` builds this image once from the checkout's pdm.lock (default, dev and docs groups, hashes
-# checked) and rebuilds it only when pdm.lock, these values or the recipe change. It is not the GPU image.
+# `gpu-qp test` builds one image per pdm.lock it is sent (default, dev and docs groups, hashes checked) as
+# <this name>-<key>, and keeps the two newest. The key covers pdm.lock, these values and the recipe. Not the GPU image.
 gpu_qp_dev_image: "quantum-pipeline:dev"
 # The project's tests, mypy and docs run on Python 3.12 (CI, pdm.lock targets >=3.12).
 gpu_qp_dev_python_base: "python:3.12-slim-trixie"

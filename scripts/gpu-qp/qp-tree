@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# qp-tree: the git worktree you are in, as a tar on stdout, for the gpu-qp commands that take one:
+#   ssh gpu 'gpu-qp test tests/ml' < <(qp-tree)          also: gate, sync, sync --build
+# It holds every tracked and untracked file that is not ignored, as it is on disk; deleted files are left out.
+# It only reads: no index change, no lock. Its first member, .qp-tree, names the worktree and its base commit.
+set -euo pipefail
+export GIT_OPTIONAL_LOCKS=0 LC_ALL=C
+
+[ ! -t 1 ] || { echo "qp-tree writes a tar to stdout: ssh gpu 'gpu-qp test tests/ml' < <(qp-tree)" >&2; exit 2; }
+top=$(git rev-parse --show-toplevel)
+cd "$top"
+
+meta=$(mktemp -d)
+trap 'rm -rf "$meta"' EXIT
+{
+  echo "name=$(basename "$top")"
+  echo "base=$(git rev-parse HEAD)"
+  echo "branch=$(git symbolic-ref -q --short HEAD || echo -)"
+  echo "changed=$(git status --porcelain --untracked-files=all | wc -l)"
+} > "$meta/.qp-tree"
+
+comm -z -23 <(git ls-files -z -co --exclude-standard | sort -zu) <(git ls-files -z -d | sort -zu) \
+  | tar -cf - -C "$meta" .qp-tree -C "$top" --null --verbatim-files-from --no-recursion -T -

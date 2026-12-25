@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 setup_tree
 
 B=$T/bench
-unset FAKE_MODE FAKE_RELEASE FAKE_PS FAKE_INFO FAKE_STACK FAKE_FAIL_CELL FAKE_SIDE
+unset FAKE_MODE FAKE_RELEASE FAKE_PS FAKE_INFO FAKE_STACK FAKE_FAIL_CELL FAKE_PROJECTS
 export GPU_QP_POLL_SEC=1
 
 wait_for() { # SECONDS CMD...: poll CMD every 0.1 s
@@ -176,13 +176,13 @@ for v in "blocked:disk" "stopped" ""; do
   check "chain: after '${v:-INCOMPLETE}': logged" "$(grep -c 'not DONE or FAILED: not starting w2, stopping the chain$' "$T/chain.out")" "1"
   rm -rf "$B/w2" "$B/e1"
 done
-# a start that fails (a side stack is up) stops the chain
+# a start that fails (another stack is up) stops the chain
 mkrun w3 stopped 2026-10-12T00:00:00Z
 rm -f "$B/w3/supervise.done"
 mkrun w4 stopped 2026-10-13T00:00:00Z
 rm -f "$B/w4/supervise.done"
 mkrun h0 ok 2026-10-09T00:00:00Z analytic cpu-aer gpu1 gpu2
-FAKE_SIDE=qpside-x FAKE_MODE=ok chain w3 h0
+FAKE_PROJECTS=qpaudit FAKE_MODE=ok chain w3 h0
 check "chain: failed start: verdict" "$(cat "$B/w3/supervise.done") $(run_calls)" "stopped 0"
 FAKE_MODE=ok chain w4 w3
 check "chain: failed start: the next one is stopped too" "$(state_of w4) $(run_calls)" "STOPPED 0"

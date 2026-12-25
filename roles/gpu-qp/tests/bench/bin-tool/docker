@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Fake docker for test_tool.sh. Every call is appended to $TOOL_STATE/calls. Dev images are the lines "ID KEY DATE" of
+# $TOOL_STATE/images. A pytest run prints $TOOL_PYTEST (the parallel part) or $TOOL_PYTEST_ONE (the part run with -n 0) and
+# exits TOOL_RC or TOOL_RC_ONE; `python -m TOOL_FAIL` fails; a script on stdin runs on the real python3.
+echo "$*" >> "$TOOL_STATE/calls"
+images=$TOOL_STATE/images
+all="$*"
+touch "$images"
+case "$1 ${2:-}" in
+  "image ls")
+    case "$*" in
+      *"label=gpu-qp.env-key="*) key=${all##*env-key=}; awk -v k="${key%% *}" '$2 == k { print $1 }' "$images" | tac ;;
+      *) awk '{ print $3 "|" $1 }' "$images" ;;
+    esac ;;
+  "image inspect") case "$*" in *--format*) echo "sha256:0123456789abcdef 2026-12-01T00:00:00Z" ;; esac ;;
+  "build "*)
+    key=${all##*gpu-qp.env-key=}
+    n=$(($(cat "$TOOL_STATE/n" 2> /dev/null || echo 0) + 1))
+    echo "$n" > "$TOOL_STATE/n"
+    echo "img$n ${key%% *} 2026-12-0$n" >> "$images" ;;
+  "rmi "*) shift; for id in "$@"; do sed -i "/^$id /d" "$images"; done ;;
+  "ps "*) case "$*" in *" -aq"*) ;; *) printf '%s\n' "${TOOL_PS:-}" | sed '/^$/d' ;; esac ;;
+  "run "*)
+    case "$*" in
+      *"-m pytest"*"-n 0"*) printf '%b' "${TOOL_PYTEST_ONE:-}"; exit "${TOOL_RC_ONE:-0}" ;;
+      *"-m pytest"*) printf '%b' "${TOOL_PYTEST:-}"; exit "${TOOL_RC:-0}" ;;
+      *"--entrypoint python "*)
+        vars=()
+        while [ "$1" != - ]; do
+          if [ "$1" = -e ]; then vars+=("$2"); shift; fi
+          shift
+        done
+        exec env "${vars[@]}" python3 "$@" ;;
+      *"python -m ${TOOL_FAIL:-none}"*) echo "the $TOOL_FAIL output"; exit 1 ;;
+    esac ;;
+esac
+exit 0

@@ -2,7 +2,7 @@
 # Fake docker for tests/bench. Every call is appended to $FAKE_LOG as one space-joined line:
 # the argument after the second -f is @OVERRIDE@, then $FAKE_RUN is @RUN@, $FAKE_SRC is
 # @SRC@ and uid:gid is @U@. Behaviour per FAKE_MODE (compose run), FAKE_INFO, FAKE_PS, FAKE_STACK.
-# Read-only queries print their variable: FAKE_SIDE (project label of each running container),
+# Read-only queries print their variable: FAKE_PROJECTS (compose project of each running container),
 # FAKE_VOLUMES, FAKE_NETWORKS, FAKE_CONFIG (a file for `compose config`), FAKE_IMAGES, FAKE_IDS,
 # FAKE_INSPECT, FAKE_DOCKER_VERSION. Stack restore: FAKE_STACK_ALL lists the containers `ps -a` shows
 # (service, id, state, name; default: the three services, running), `start ID` marks one up and the
@@ -116,7 +116,7 @@ case "${1:-}" in
           for s in kafka schema-registry redpanda-connect; do printf '%s\tid-%s\trunning\tml-%s\n' "$s" "$s" "$s"; done
         fi ;;
       *" -aq"*) printf '%s\n' "${FAKE_IDS:-}" | sed '/^$/d' ;;
-      *'{{.Label "com.docker.compose.project"}}'*) printf '%s\n' "${FAKE_SIDE:-}" | sed '/^$/d' ;;
+      *'{{.Label "com.docker.compose.project"}}'*) printf '%s\n' "${FAKE_PROJECTS:-}" | sed '/^$/d' ;;
       *" -q"*) [ -n "${FAKE_PS:-}" ] && printf '%s\n' "$FAKE_PS" ;;
       *--format*)
         if [ -n "${FAKE_STACK+x}" ]; then

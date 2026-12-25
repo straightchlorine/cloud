@@ -1,12 +1,21 @@
 ---
-- name: Copy the bench tests into the container
+- name: Create the test tree
+  ansible.builtin.file:
+    path: "/tmp/cloud/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [roles/gpu-qp/tests, scripts]
+
+- name: Copy the bench tests and what they read
+  # The tests find the templates and qp-tree relative to their own place, so the tree keeps the repository's layout.
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../../tests/bench/"
-    dest: /tmp/qp-bench-tests
+    src: "{{ playbook_dir }}/../../../../{{ item }}"
+    dest: "/tmp/cloud/{{ item | dirname }}/"
     mode: preserve
+  loop: [roles/gpu-qp/tests/bench, roles/gpu-qp/templates, scripts/gpu-qp]
 
 - name: Run the bench tests against the installed helpers
-  ansible.builtin.command: bash /tmp/qp-bench-tests/run.sh
+  ansible.builtin.command: bash /tmp/cloud/roles/gpu-qp/tests/bench/run.sh
   environment:
     GPU_QP_TEST_LIB: "{{ gpu_qp_lib_path }}"
   register: gpu_qp_suite

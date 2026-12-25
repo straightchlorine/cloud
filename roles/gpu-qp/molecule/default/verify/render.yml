@@ -139,10 +139,10 @@
     call: "{{ dict(gpu_qp_calls.results | map(attribute='item') | zip(gpu_qp_calls.results)) }}"
     help: "{{ call['help'].stdout }}"
     index_commands:
-      [pull, patch, sync, build, check, run, bench, matrix, scan, test, gate, py, start, status, runs, stop, resume,
-       close, fetch, info, log, wait, reap, fingerprint, side]
+      [test, gate, sync, pull, build, check, run, py, matrix, scan, start, status, runs, stop, resume, close, fetch,
+       info, log, wait, reap, fingerprint]
     index_names: >-
-      {{ help.splitlines() | select('match', '^  [a-z]') | map('regex_replace', '^  ([a-z]+).*$', '\\1') | list }}
+      {{ help.splitlines() | select('match', '^  [a-z]') | map('regex_replace', '^  ([a-z]+).*$', '\1') | list }}
   ansible.builtin.assert:
     that:
       # The bare index is short, groups the commands and ends on the exit codes.
@@ -151,7 +151,7 @@
       - help is search('(?m)^Develop ')
       - help is search('(?m)^Campaigns ')
       - help is search('(?m)^Host ')
-      - help is search('(?m)^Common sequences')
+      - help is search('(?m)^From a worktree on the workstation; qp-tree ')
       - help is search('(?m)^Exit codes:[ ]0 ')
       - index_commands | difference(index_names) == []
       - call['-h'].stdout == help
@@ -193,7 +193,7 @@
       - call['help matrix'].stdout is search('(?m)^Duration:')
       - call['matrix --list --group opt-fast'].stderr is search('cases [(]of [0-9]+ in the case file')
       # test, gate and py: the help names the options, the refusals and the exit codes.
-      - call['help test'].stdout is search('(?m)^gpu-qp test \[--image\] \[--jobs N\] ')
+      - call['help test'].stdout is search('(?m)^gpu-qp test \[--checkout\] \[--image\] \[--jobs N\] ')
       - call['help test'].stdout is search('--rebuild-env')
       - call['help test'].stdout is search('(?m)^Exit:')
       - call['test -h'].stdout == call['help test'].stdout
@@ -201,7 +201,9 @@
       - call['help gate'].stdout is search('(?m)^Exit:')
       - call['help py'].stdout is search('--gpu')
       - call['help py'].stdout is search('(?m)^Exit:')
+      # Neither has a tree on stdin: they say so instead of testing something else.
       - call['test --nope'].rc == 2
+      - call['test --nope'].stderr is search('no tree on stdin')
       - call['test --jobs x'].rc == 2
       - call['test --jobs x'].stderr is search('--jobs needs a number')
       - call['gate extra'].rc == 2
@@ -211,21 +213,21 @@
       - call['log test'].rc == 1
       # Wrong calls exit 2 and name what to run instead.
       - call['no-such-command'].rc == 2
-      - call['no-such-command'].stderr is search('unknown command: no-such-command')
+      - call['no-such-command'].stderr is search('unknown command:[ ]no-such-command')
       - call['biuld'].rc == 2
       - "'did you mean: gpu-qp build?' in call['biuld'].stderr"
       - call['build --forse'].rc == 2
       - "'did you mean --force?' in call['build --forse'].stderr"
-      - call['build --forse'].stderr is search('(?m)^usage: gpu-qp build \[--force\]$')
+      - call['build --forse'].stderr is search('(?m)^usage:[ ]gpu-qp build \[--force\] \[--detach\]$')
       - call['help no-such-command'].rc == 2
       - call['runs nope'].rc == 2
-      - call['runs nope'].stderr is search('unknown run: nope')
+      - call['runs nope'].stderr is search('unknown run:[ ]nope')
       - call['matrix --list --group nosuch'].rc == 2
       - call['matrix --list --group nosuch'].stderr is search('unknown group nosuch [(]known:')
       - call['status --nope'].rc == 2
       - call['fetch'].rc == 2
       - "call['fetch'].stderr is search('gpu-qp fetch  --run NAME')"
-      - call['fetch'].stderr is search('full text: gpu-qp help fetch')
+      - call['fetch'].stderr is search('full text:[ ]gpu-qp help fetch')
       # matrix --list writes the case list to stderr.
       - call['matrix --list --group opt-fast'].rc == 0
       - call['matrix --list --group opt-fast'].stderr is search('opt-fast-lbfgsb')

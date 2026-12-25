@@ -18,8 +18,7 @@ synopsis() {
     runs) echo 'gpu-qp runs   [NAME]' ;;
     fetch) echo 'gpu-qp fetch  --run NAME [--full]' ;;
     fingerprint) echo 'gpu-qp fingerprint' ;;
-    side) echo 'gpu-qp side check DIR' ;;
-    *) for c in status start resume stop close runs fetch fingerprint side; do synopsis "$c"; done ;;
+    *) for c in status start resume stop close runs fetch fingerprint; do synopsis "$c"; done ;;
   esac
 }
 
@@ -126,9 +125,10 @@ preflight() {
   n=$(timeout 20 docker ps -q --filter label=com.docker.compose.project=ml \
     --filter label=com.docker.compose.oneoff=True 2> /dev/null | grep -c .)
   if [ "$n" -eq 0 ]; then row ok orphans none; else row FAIL orphans "$n running cell container(s)"; fi
-  # A side stack (project qpside-*) shares the host and would disturb the timings.
-  line=$(timeout 20 docker ps --format '{{.Label "com.docker.compose.project"}}' 2> /dev/null | grep '^qpside-' | sort -u | paste -sd' ' -)
-  if [ -z "$line" ]; then row ok side none; else row FAIL side "side stack running: $line"; fi
+  # Any other compose stack (a scratch copy of the ML stack, for one) shares the host and would disturb the timings.
+  line=$(timeout 20 docker ps --format '{{.Label "com.docker.compose.project"}}' 2> /dev/null \
+    | grep -vxE "(ml|$(basename "$GPU_QP_HOME"))?" | sort -u | paste -sd' ' -)
+  if [ -z "$line" ]; then row ok other-stack none; else row FAIL other-stack "running: $line"; fi
   return "$bad"
 }
 
@@ -711,13 +711,6 @@ cmd_resume() {
 
 cmd_fingerprint() { [ $# -eq 0 ] || usage_bad "takes no arguments"; exec bash "$HERE/fingerprint.sh"; }
 
-# side check DIR: side.py reads the live bench state itself and receives the bench.env values through the environment.
-cmd_side() {
-  [ "${1:-}" = check ] && [ $# -eq 2 ] || usage_bad "only 'side check DIR' exists (DIR: the side checkout)"
-  export GPU_QP_HOME GPU_QP_SOURCE GPU_QP_BENCH_ROOT GPU_QP_MIN_FREE_GB GPU_QP_SIDE_MARGIN_GB GPU_QP_PROTECTED_IMAGES
-  exec python3 "$HERE/side.py" "$@"
-}
-
 # holder: rc 0 and the run name (or `unknown run`) while the lock is held or a bench process lives.
 cmd_holder() {
   [ $# -eq 0 ] || usage_bad "takes no arguments"
@@ -730,7 +723,7 @@ command=${1:-}
 [ $# -gt 0 ] && shift
 case "$command" in
   status) exec bash "$HERE/status.sh" "$@" ;;
-  start | stop | close | runs | fetch | fingerprint | side | resume | holder)
+  start | stop | close | runs | fetch | fingerprint | resume | holder)
     for a in "$@"; do
       case $a in -h | --help) usage 0 ;; esac
     done
