@@ -180,14 +180,42 @@ q matrix --jobs 2 --only c1 > /dev/null 2>&1; check "matrix --jobs: not with --o
 q matrix --jobs 2 --group nosuch > /dev/null 2>&1; check "matrix --jobs: unknown group" "$?" "2"
 check "log matrix CASE: unknown" "$(q log matrix c9 2>&1 | grep -c 'no case c9')" "1"
 
-# 12b. verify: the steps in order, a table, and what stops it
+# 12b. pythons: the versions of the classifiers, the installed wheel, a line per version
+printf 'classifiers = [\n    "Programming Language :: Python :: 3",\n    "Programming Language :: Python :: 3.10",\n    "Programming Language :: Python :: 3.14",\n]\n' >> pyproject.toml
+out=$("$QP_TREE" | q pythons 2> /dev/null); rc=$?
+check "pythons: every offered version" "$rc $(grep -c '^Python 3.1[04]-locked *ok *7 passed, 0 failed .* qiskit 2.6.3, numpy 2.5.5$' <<< "$out")" "0 2"
+check "pythons: old lock for 3.10, new one for 3.14" "$(grep -oE 'RUN=3.1[04]-locked -e CONSTRAINTS=[^ ]*' "$TOOL_STATE/calls" | sort -u | paste -sd'|' -)" "RUN=3.10-locked -e CONSTRAINTS=/work/.wheel/pdm.py310.lock.txt|RUN=3.14-locked -e CONSTRAINTS=/work/.wheel/pdm.lock.txt"
+out=$("$QP_TREE" | q pythons --newest 3.14 2> /dev/null); rc=$?
+check "pythons --newest: one version, no constraints" "$rc $(grep -c '^Python 3.14-newest' <<< "$out") $(grep -c 'RUN=3.14-newest -e CONSTRAINTS= ' "$TOOL_STATE/calls")" "0 1 1"
+out=$("$QP_TREE" | TOOL_PY_FAIL=3.10-locked q pythons 2> /dev/null); rc=$?
+check "pythons: a failure is named, rc 1" "$rc $(grep -c '^Python 3.10-locked *FAILED *6 passed, 1 failed' <<< "$out") $(grep -c '^FAILED tests/test_x.py::test_y' <<< "$out")" "1 1 1"
+out=$("$QP_TREE" | TOOL_PY_SILENT=3.14-locked q pythons 2> /dev/null); rc=$?
+check "pythons: tests that never ran are a failure" "$rc $(grep -c '^Python 3.14-locked *FAILED' <<< "$out")" "1 1"
+"$QP_TREE" | q pythons 2.7 > /dev/null 2>&1; check "pythons: not a version" "$?" "2"
+
+# 12c. matrix --cpu: the CPU image, without the GPU cases
+printf 'c3\tg\tH2\t--gpu --z\t0\t\t1\t\n' >> "$T/matrix-cases.tsv"
+# shellcheck disable=SC2016  # expands when the fake qpcase runs
+echo 'echo "image=${QPCASE_CPU_IMAGE:-none}" > "$1"; echo "exit=0 secs=1"' > "$T/qpcase.sh"
+out=$(q matrix --cpu 2> /dev/null); rc=$?
+check "matrix --cpu: no GPU case, no option check" "$rc $(grep -E '^[0-9]+ cases' <<< "$out")" "0 2 cases: 2 pass, 0 fail, 0 env, 0 info"
+check "matrix --cpu: the CPU image" "$(q log matrix c1 | tail -n 1)" "image=quantum-pipeline:cpu-verify"
+q matrix > /dev/null 2>&1; check "matrix: the service's own image" "$(q log matrix c1 | tail -n 1)" "image=none"
+q matrix --jobs 2 > /dev/null 2>&1; check "matrix --jobs: the log shows all shares" "$(q log matrix | grep -E '^[0-9]+ cases')" "4 cases: 4 pass, 0 fail, 0 env, 0 info"
+
+# 12d. verify: the steps in order, a table, kept results and what changed
+printf 'id\tgroup\tmolecule\targs\texpect_exit\texpect_substr\test_s\tnote\nc1\texact\tH2\t--x\t0\t\t1\t\nc2\tinput\tH2\t--x\t0\t\t1\t\nc3\tio\tH2\t--x\t0\t\t1\t\nc4\tconfig\tH2\t--x\t0\t\t1\t\n' > "$T/matrix-cases.tsv"
 out=$("$QP_TREE" | q verify 2> /dev/null); rc=$?
-check "verify: a failed build ends it" "$rc $(grep -c '^  stopped: the matrix needs a working image' <<< "$out")" "1 1"
-mkdir docker; echo "FROM scratch" > docker/Dockerfile.gpu
+check "verify: a failed build only drops what needs the image" "$rc $(sed -n '/^=== result/,$p' <<< "$out" | grep -cE '^  (check|matrix --jobs 3|matrix --cpu .*) +skipped')" "1 3"
+sleep 1 # a result folder is named after the second it starts in
+mkdir docker; echo "FROM scratch" | tee docker/Dockerfile.cpu > docker/Dockerfile.gpu
 out=$("$QP_TREE" | q verify 2> /dev/null); rc=$?
-check "verify: steps in order" "$(grep '^=== ' <<< "$out" | paste -sd'|' -)" "=== gate|=== test|=== sync --build|=== check|=== matrix --jobs 3|=== result"
-check "verify: the failed step in the table, rc 1" "$rc $(sed -n '/^=== result/,$p' <<< "$out" | grep -c '^  matrix --jobs 3 *FAILED') $(tail -n 1 <<< "$out")" "1 1 verify FAILED"
-check "verify: no stored tree is left" "$(find "$T/jobs" -name 'verify-*' | wc -l)" "0"
+check "verify: steps in order" "$(grep '^=== ' <<< "$out" | paste -sd'|' -)" "=== gate|=== test|=== pythons|=== pythons --newest|=== sync --build|=== check|=== matrix --jobs 3|=== build --cpu|=== matrix --cpu --jobs 3 --group exact --group input --group io --group config|=== result"
+new=$(find "$T/verify" -mindepth 1 -maxdepth 1 -name '2*' | sort | tail -n 1)
+check "verify: results are kept" "$(find "$new" -maxdepth 1 \( -name '*.tsv' -o -name result.txt \) -printf '%f\n' | sort | paste -sd' ' -) $(grep -c . "$new/pythons.tsv")" "matrix-cpu.tsv matrix.tsv pythons.tsv result.txt steps.tsv 5"
+check "verify: compared with the run before" "$(grep -c '^compared with 2.*: [0-9]* changes' <<< "$out") $(grep -c '^  sync --build: result FAILED -> ok' <<< "$out")" "1 1"
+check "log verify: the table again" "$(q log verify | grep -c '^verify ')" "1"
+check "verify: no stored tree is left" "$(find "$T/verify" -name tree.tar | wc -l)" "0"
 q verify < /dev/null > /dev/null 2>&1; check "verify: without a tree" "$?" "2"
 
 # 13. info names what others run; removed commands point at their successor

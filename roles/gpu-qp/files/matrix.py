@@ -6,6 +6,10 @@ matrix.py probe CASES STACK_MOLECULES THESIS_MOLECULES > facts.json
     options and option values of the CLI that no case uses.
 matrix.py missing FACTS
     Runs on the host. Prints those options; exit 1 when there are any.
+matrix.py compare OLD NEW CASES
+    Runs on the host after `gpu-qp verify`. OLD and NEW are the result folders of two runs. Prints what
+    changed: verdicts, energies of cases with a fixed seed, cases and steps that take much longer, test
+    counts per Python version. Never fails: it is there to be read.
 matrix.py check LOG WORK FILE GREP ENERGY FACTS ID
     Runs on the host after a case with the right exit code and text. Prints two lines: ok, fail or
     env, and the reason.
@@ -247,8 +251,57 @@ def check(log, work, pattern, needle, energy, facts_path, case):
     return 0
 
 
+def rows(path):
+    """A tab separated file as {first column: row}; empty when the run did not write it."""
+    if not os.path.exists(path):
+        return {}
+    lines = [line.split("\t") for line in read(path).splitlines()]
+    return {line[0]: dict(zip(lines[0], line, strict=False)) for line in lines[1:]}
+
+
+def much_longer(old, new):
+    """Twice the time and more than half a minute on top: less than that is noise on this host."""
+    return float(new) > 2 * float(old) and float(new) - float(old) > 30
+
+
+def compare(old_dir, new_dir, cases_path):
+    seeded = {case["id"] for case in read_cases(cases_path) if "--seed" in case["args"]}
+    changes = []
+
+    for name in ("matrix.tsv", "matrix-cpu.tsv"):
+        old, new = rows(os.path.join(old_dir, name)), rows(os.path.join(new_dir, name))
+        for case in old.keys() & new.keys():
+            before, after = old[case], new[case]
+            if before["verdict"] != after["verdict"]:
+                changes.append(f"{name} {case}: {before['verdict']} -> {after['verdict']}")
+                continue
+            if much_longer(before["secs"], after["secs"]):
+                changes.append(f"{name} {case}: {before['secs']} s -> {after['secs']} s")
+            energies = [re.findall(BEST_LINE, row["decisive"]) for row in (before, after)]
+            if case in seeded and all(energies) and abs(float(energies[0][0]) - float(energies[1][0])) > 1e-6:
+                changes.append(f"{name} {case}: best energy {energies[0][0]} -> {energies[1][0]}")
+        if old and new:
+            gone = sorted(old.keys() - new.keys())
+            changes += [f"{name}: no longer run: {', '.join(gone)}"] if gone else []
+
+    for name, columns in (("pythons.tsv", ("result", "passed", "versions")), ("steps.tsv", ("result",))):
+        old, new = rows(os.path.join(old_dir, name)), rows(os.path.join(new_dir, name))
+        for key in old.keys() & new.keys():
+            changes += [
+                f"{key}: {column} {old[key][column]} -> {new[key][column]}"
+                for column in columns
+                if old[key][column] != new[key][column]
+            ]
+            if much_longer(old[key]["secs"], new[key]["secs"]):
+                changes.append(f"{key}: {old[key]['secs']} s -> {new[key]['secs']} s")
+
+    print(f"compared with {os.path.basename(old_dir.rstrip('/'))}: {len(changes) or 'no'} changes")
+    print("\n".join(f"  {change}" for change in sorted(changes)))
+    return 0
+
+
 if __name__ == "__main__":
-    commands = {"probe": probe, "missing": missing, "check": check}
+    commands = {"probe": probe, "missing": missing, "check": check, "compare": compare}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     sys.exit(commands[sys.argv[1]](*sys.argv[2:]))

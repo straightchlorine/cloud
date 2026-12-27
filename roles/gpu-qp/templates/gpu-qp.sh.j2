@@ -54,32 +54,48 @@ RUN_DEFAULTS=(
   --report
 )
 DEFAULT_OPTIMIZER="{{ gpu_qp_optimizer }}"
+# The CPU image of `build --cpu` and `matrix --cpu`. Not quantum-pipeline:cpu, which the benchmark uses.
+CPU_IMAGE="quantum-pipeline:cpu-verify"
+# What `gpu-qp verify` runs, in this order, and where it keeps the results.
+VERIFY_DIR="$STACK_HOME/verify"
+VERIFY_STEPS=(
+  "gate"
+  "test"
+  "pythons"
+  "pythons --newest"
+  "sync --build"
+  "check"
+  "matrix --jobs 3"
+  "build --cpu"
+  "matrix --cpu --jobs 3 --group exact --group input --group io --group config"
+)
 # The dev environment of `gpu-qp test`, `gate` and `py`: image, Python base, pdm version, default parallelism.
 DEV_IMAGE="{{ gpu_qp_dev_image }}"
 DEV_BASE="{{ gpu_qp_dev_python_base }}"
 DEV_PDM="{{ gpu_qp_dev_pdm_version }}"
 TEST_JOBS="{{ gpu_qp_test_jobs }}"
 
-COMMANDS="verify test gate sync pull build check run py matrix scan info log wait reap status start stop resume close runs fetch fingerprint help"
+COMMANDS="verify test gate pythons sync pull build check run py matrix scan info log wait reap status start stop resume close runs fetch fingerprint help"
 
 # The usage line(s) of one command. The campaign commands live in the helper lib, which owns their synopsis.
 syn() {
   case "$1" in
     pull) echo "gpu-qp pull [--reset] [BRANCH]" ;;
     sync) echo "gpu-qp sync [--build]   < <(qp-tree)" ;;
-    build) echo "gpu-qp build [--force] [--detach]" ;;
+    build) echo "gpu-qp build [--force] [--cpu] [--detach]" ;;
     check) echo "gpu-qp check" ;;
     run) echo "gpu-qp run [--cpu] [SOLVER-OPTION]..." ;;
-    matrix) echo "gpu-qp matrix [--group NAME]... [--only ID]... [--jobs N] [--list] [--force] [--detach]" ;;
+    matrix) echo "gpu-qp matrix [--group NAME]... [--only ID]... [--jobs N] [--cpu] [--list] [--force] [--detach]" ;;
     scan) echo "gpu-qp scan [--all] [IMAGE]" ;;
     verify) echo "gpu-qp verify [--detach]   < <(qp-tree)" ;;
+    pythons) echo "gpu-qp pythons [--checkout] [--newest] [VERSION]...   < <(qp-tree)" ;;
     test) echo "gpu-qp test [--checkout] [--image] [--jobs N] [--rebuild-env] [--detach] [PYTEST-ARG]...   < <(qp-tree)" ;;
     gate) echo "gpu-qp gate [--checkout] [--detach]   < <(qp-tree)" ;;
     wait) echo "gpu-qp wait [build|matrix|test|gate|verify] [--for SECONDS]" ;;
     reap) echo "gpu-qp reap" ;;
     py) echo "gpu-qp py [--gpu] [--in last|RUN] [FILE|-] [NAME=VALUE]... [-- ARG...]" ;;
     info) echo "gpu-qp info" ;;
-    log) echo "gpu-qp log [build|test|gate|env|run] [-n LINES]"; echo "gpu-qp log matrix [CASE] [-n LINES]" ;;
+    log) echo "gpu-qp log [build|test|gate|env|run|verify] [-n LINES]"; echo "gpu-qp log matrix [CASE] [-n LINES]" ;;
     help) echo "gpu-qp help [COMMAND]" ;;
     *) bash "$LIB/cli.sh" _synopsis "$1" 2>/dev/null || echo "gpu-qp $1 ...   (helper lib missing: redeploy the role)" ;;
   esac
@@ -102,7 +118,8 @@ A call that takes over 2 min (gate, a build, a matrix): make it one background c
 Develop - refused while a campaign runs:
   test [PYTEST-ARG]...          tests of the tree on stdin, in parallel; container tests after them, one at a time
   gate                          the project's quality gate on the tree on stdin
-  verify                        everything: gate, tests, image, GPU check, matrix (about 90 min)
+  pythons [VERSION]...          the installed package on every Python version it is offered for
+  verify                        everything: gate, tests, Python versions, both images, matrix (about 2 h)
   sync [--build]                make the checkout equal the tree on stdin
   pull [--reset] [BRANCH]       fast-forward the checkout from origin (committed work only)
   build [--force]               build the GPU image from the checkout (1 to 40 min)
@@ -175,6 +192,7 @@ Builds $IMAGE from docker/Dockerfile.gpu of the checkout with
 $(printf '  %s\n' "${BUILD_ARGS[@]}")
 Skipped while neither these nor the source revision changed since the last good build.
   --force  build even when nothing changed
+  --cpu    build $CPU_IMAGE from docker/Dockerfile.cpu instead; the CPU image of the benchmark stays as it is
 Changes:  REPLACES the image $IMAGE (the one campaigns use). Writes the fingerprint file
           $FINGERPRINT_FILE after a good build only.
 Refuses:  a Dockerfile whose last FROM is nvidia/cuda (error 804 on GeForce cards); a running campaign.
@@ -229,6 +247,7 @@ limit) of the solver on H2, LiH, BeH2 or NH3. Meant for a quiet host; the cases 
   --only ID     only that case (repeatable; a union with --group)
   --jobs N      N groups of cases side by side (a container may use 2 cores); the results are joined into one matrix
                 folder. Not together with --only
+  --cpu         the cases without --gpu, in $CPU_IMAGE (gpu-qp build --cpu) and without a GPU
   --list        print the selected cases (id, group, molecule, size, expectation) on STDERR and run
                 nothing; allowed during a campaign
   --force       start although containers of an earlier command are still running
@@ -311,18 +330,37 @@ Exit:     0 all passed; 1 a test failed, none matched, or pytest broke; 2 wrong 
 Next:     gpu-qp log test shows the same report again, gpu-qp log test -n 200 the end of the full log
 EOF
       ;;
+    pythons) cat <<EOF
+$(syn pythons)
+
+Builds the wheel of the tree on stdin (or --checkout) once, installs it in a clean container for each Python version
+and runs the tests against the installed package, two versions at a time. Without VERSION: every version in the
+classifiers of pyproject.toml. Left out: the slow, container, ml and Spark tests, which gpu-qp test runs.
+  --newest  the newest versions PyPI has of every dependency, what a user gets today from pip install. Without it the
+            versions of the lock files: pdm.py310.lock up to 3.11, pdm.lock from 3.12
+Prints:   one line per version with the counts and the main library versions; the failed test ids
+Changes:  only its own folders; packages are cached in $STACK_HOME/.cache/pip
+Output:   $LOG_DIR/pythons-<UTC>-<pid>/: pythons.tsv, and per version the test output and pip freeze
+Duration: about 8 min, the first run 5 min more for the downloads.
+Exit:     0 all passed; 1 a version failed; 2 wrong usage.
+e.g.      ssh gpu 'gpu-qp pythons 3.10 3.14' < <(qp-tree)
+EOF
+      ;;
     verify) cat <<EOF
 $(syn verify)
 
-Tests everything about the tree on stdin, always the same steps in the same order: gate, test, sync --build, check,
-matrix --jobs 3. Prints the output of each step and ends on a table with one line per step. Later steps run although
-gate, test or matrix failed; a failed build or GPU check ends it, because the matrix needs the image.
+Tests everything about the tree on stdin, always the same steps in the same order:
+$(printf '  %s\n' "${VERIFY_STEPS[@]}")
+Prints the output of each step and ends on a table with one line per step, then on what changed since the previous
+run. A failed step does not stop the others; only the matrix of an image that was not built is left out.
   --detach  return at once; the result comes from: gpu-qp wait verify
 Changes:  as gpu-qp sync --build: it DESTROYS uncommitted edits in the host checkout and REPLACES $IMAGE.
+          Also builds $CPU_IMAGE. Keeps every result in $VERIFY_DIR/<UTC>/:
+          steps.tsv, pythons.tsv with the library versions, matrix.tsv, matrix-cpu.tsv and the output of each step.
 Refuses:  stdin without a tree; a running campaign.
-Duration: about 90 min; up to 40 min more when qiskit-aer is compiled again.
+Duration: about 2 h; up to 40 min more when qiskit-aer is compiled again.
 Exit:     0 every step passed; 1 a step failed; 2 wrong usage.
-Next:     gpu-qp log matrix CASE for a failed case
+Next:     gpu-qp log verify shows the table again; gpu-qp log matrix CASE a failed case
 e.g.      ssh gpu 'gpu-qp verify' < <(qp-tree)      (one background call)
 EOF
       ;;
@@ -781,15 +819,27 @@ cmd_sync() {
 }
 
 cmd_build() {
-  local force=false
+  local force=false cpu=false log
   while [ $# -gt 0 ]; do
     case "$1" in
       --force) force=true ;;
+      --cpu) cpu=true ;;
       *) bad_flag "$1" ;;
     esac
     shift
   done
   require_checkout
+
+  if [ "$cpu" = true ]; then
+    # Always run: the layer cache makes it a matter of seconds when nothing changed.
+    [ -f "$SOURCE/docker/Dockerfile.cpu" ] || die "no docker/Dockerfile.cpu in $SOURCE"
+    mkdir -p "$LOG_DIR"
+    log="$LOG_DIR/build-cpu-$(date -u +%Y%m%dT%H%M%SZ).log"
+    docker build --progress=plain -f "$SOURCE/docker/Dockerfile.cpu" -t "$CPU_IMAGE" "$SOURCE" >"$log" 2>&1 \
+      || { tail -n 30 "$log" >&2; die "build failed - full log: $log"; }
+    echo "[OK] built $CPU_IMAGE at $(source_revision | cut -c1-12)"
+    return
+  fi
 
   local dockerfile="$SOURCE/docker/Dockerfile.gpu"
   [ -f "$dockerfile" ] || die "no docker/Dockerfile.gpu in $SOURCE"
@@ -810,7 +860,6 @@ cmd_build() {
   fi
 
   mkdir -p "$LOG_DIR"
-  local log
   log="$LOG_DIR/build-$(date -u +%Y%m%dT%H%M%SZ).log"
   ln -sfn "$(basename "$log")" "$LOG_DIR/build-latest.log"
   echo "building $IMAGE at ${revision:0:12} - log: $log"
@@ -977,11 +1026,11 @@ matrix_report() {
   echo "all cases: $1/summary.tsv"
 }
 
-# matrix_parallel JOBS [GROUP]...: the groups in JOBS shares of about equal estimated time, each a matrix of its own.
+# matrix_parallel JOBS CPU [GROUP]...: the groups in JOBS shares of about equal estimated time, each a matrix of its own.
 # Cases that depend on each other are in one group. The shares end up in one folder, like a matrix run in one go.
 matrix_parallel() {
-  local jobs="$1" shares share pids=() n=0 dir first="" joined out coverage=pass uncovered="" started args group
-  shift
+  local jobs="$1" cpu="$2" shares share pids=() n=0 dir first="" joined out outs coverage=pass uncovered="" started args group
+  shift 2
   shares="$(python3 - "$MATRIX_CASES" "$jobs" "$@" <<'PY'
 import collections
 import csv
@@ -1007,20 +1056,26 @@ PY
   )" || bad_usage "matrix: no such group"
 
   started="$(date +%s)"
-  joined="$GEN_DIR/matrix-$(date -u +%Y%m%dT%H%M%SZ)"
-  mkdir -p "$joined"
+  outs="$(mktemp -d)"
   while read -r -u 3 share; do
     sleep 1 # a matrix folder is named after the second it starts in
     args=()
+    [ "$cpu" = false ] || args+=(--cpu)
     for group in $share; do args+=(--group "$group"); done
     n=$((n + 1))
-    bash "$SELF" matrix --force "${args[@]}" >"$joined/share-$n.out" 2>&1 </dev/null &
+    bash "$SELF" matrix --force "${args[@]}" >"$outs/share-$n.out" 2>&1 </dev/null &
     pids+=($!)
   done 3<<<"$shares"
   # shellcheck disable=SC2064  # the pids are fixed now, on purpose
   trap "kill ${pids[*]} 2>/dev/null; exit 143" INT TERM HUP
   wait "${pids[@]}" || true
 
+  # Made last, because `gpu-qp log matrix` reads the newest matrix folder.
+  sleep 1
+  joined="$GEN_DIR/matrix-$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$joined"
+  mv "$outs"/*.out "$joined/"
+  rmdir "$outs"
   printf 'id\tgroup\texit\tsecs\tverdict\tdecisive\n' >"$joined/summary.tsv"
   for out in "$joined"/share-*.out; do
     dir="$(sed -n 's/^matrix: .* -> //p' "$out" | head -n 1)"
@@ -1032,7 +1087,7 @@ PY
     tail -n +2 "$dir/summary.tsv" >>"$joined/summary.tsv"
     find "$dir" -mindepth 1 -maxdepth 1 \( -type d -o -name '*.log' \) -exec ln -sfn -t "$joined" {} +
   done
-  if [ $# -eq 0 ] && [ -n "$first" ]; then
+  if [ $# -eq 0 ] && [ -n "$first" ] && [ "$cpu" = false ]; then
     uncovered="$(python3 "$MATRIX_TOOL" missing "$first/facts.json")" || coverage=fail
     printf 'every-option\tcoverage\t-\t0\t%s\t%s\n' "$coverage" "${uncovered:+no case uses: $uncovered}" >>"$joined/summary.tsv"
   fi
@@ -1043,7 +1098,7 @@ PY
 }
 
 cmd_matrix() {
-  local groups=() only=() list=false force=false jobs=1
+  local groups=() only=() list=false force=false jobs=1 cpu=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --force) force=true ;;
@@ -1058,6 +1113,7 @@ cmd_matrix() {
         jobs="$2"
         shift ;;
       --list) list=true ;;
+      --cpu) cpu=true; IMAGE="$CPU_IMAGE" ;;
       *) bad_flag "$1" ;;
     esac
     shift
@@ -1066,7 +1122,7 @@ cmd_matrix() {
   if [ "$jobs" -gt 1 ] && [ "$list" = false ]; then
     [ -z "${only[*]-}" ] || bad_usage "matrix: --jobs splits by group, so it does not go with --only"
     leftover_guard "$force"
-    matrix_parallel "$jobs" ${groups[@]+"${groups[@]}"}
+    matrix_parallel "$jobs" "$cpu" ${groups[@]+"${groups[@]}"}
     return
   fi
 
@@ -1074,7 +1130,7 @@ cmd_matrix() {
   # Selected rows come back separated by the unit separator (0x1f), which does not collapse.
   # A case that needs another one pulls it in first, even when it was not selected.
   local selected
-  selected="$(GPU_QP_GROUPS="${groups[*]-}" GPU_QP_ONLY="${only[*]-}" GPU_QP_LIST="$list" \
+  selected="$(GPU_QP_GROUPS="${groups[*]-}" GPU_QP_ONLY="${only[*]-}" GPU_QP_LIST="$list" GPU_QP_CPU="$cpu" \
     python3 - "$MATRIX_CASES" <<'PY'
 import csv
 import os
@@ -1106,6 +1162,8 @@ for row in all_rows:
 rows = all_rows
 if groups or only:
     rows = [row for row in all_rows if row["group"] in groups or row["id"] in only]
+if os.environ["GPU_QP_CPU"] == "true":
+    rows = [row for row in rows if "--gpu" not in row["args"].split()]
 ordered, seen = [], set()
 
 
@@ -1170,7 +1228,7 @@ PY
   local uncovered="" coverage=pass
   uncovered="$(python3 "$MATRIX_TOOL" missing "$matrix_dir/facts.json")" || coverage=fail
   # Every option needs a case. A run of a few chosen cases only says so; the full matrix fails.
-  if [ -z "${groups[*]-}${only[*]-}" ]; then
+  if [ -z "${groups[*]-}${only[*]-}" ] && [ "$cpu" = false ]; then
     printf 'every-option\tcoverage\t-\t0\t%s\t%s\n' "$coverage" "${uncovered:+no case uses: $uncovered}" >>"$matrix_dir/summary.tsv"
   elif [ "$coverage" = fail ]; then
     echo "note: no case uses: $uncovered"
@@ -1189,7 +1247,7 @@ PY
       echo "$decisive" >"$log"
     else
       read -r -a argv <<<"$args"
-      QPCASE_NEEDS_DIR="${needs:+$matrix_dir/$needs}" \
+      QPCASE_NEEDS_DIR="${needs:+$matrix_dir/$needs}" QPCASE_CPU_IMAGE="$([ "$cpu" = false ] || echo "$CPU_IMAGE")" \
         bash "$MATRIX_RUNNER" "$log" "$work" "$molecule" ${argv[@]+"${argv[@]}"} </dev/null >"$matrix_dir/.runner-line" &
       runner_pid=$!
       if wait "$runner_pid"; then line="$(cat "$matrix_dir/.runner-line")"; else line="exit=99 secs=0"; fi
@@ -1406,7 +1464,7 @@ cmd_log() {
   local what=build n="" f="" d="" case_id="" state="finished" k
   while [ $# -gt 0 ]; do
     case "$1" in
-      build|test|gate|env|run|matrix) what="$1" ;;
+      build|test|gate|env|run|matrix|verify) what="$1" ;;
       -n) [ $# -ge 2 ] && [[ $2 =~ ^[0-9]+$ ]] || bad_usage "log: -n needs a number of lines"; n="$2"; shift ;;
       -*) bad_flag "$1" ;;
       *) [ "$what" = matrix ] && [ -z "$case_id" ] || bad_flag "$1"; case_id="$1" ;;
@@ -1416,6 +1474,7 @@ cmd_log() {
   case "$what" in
     build|test|gate) f="$LOG_DIR/$what-latest.log" ;;
     env) f="$LOG_DIR/devenv-latest.log" ;;
+    verify) f="$(verify_runs | head -n 1)/result.txt" ;;
     matrix)
       d="$(newest_dirs 'matrix-*' | head -n 1)"
       [ -z "$d" ] || f="$d/${case_id:+$case_id.log}"
@@ -1901,37 +1960,168 @@ cmd_reap() {
   echo "[OK] no container of this tool is running"
 }
 
+# --- The installed package on every Python version: `gpu-qp pythons` -----------------------------
+
+# python_job VERSION LOCKED: runs in a python:VERSION-slim container over the tree in /work: a clean environment, the
+# wheel, the test tools, then the tests from a copy without the package folder, so that only the installed one is found.
+python_job() {
+  cat <<'EOF'
+set -euo pipefail
+python -m venv /tmp/env
+. /tmp/env/bin/activate
+pip install -q --disable-pip-version-check --cache-dir /pip-cache ${CONSTRAINTS:+-c "$CONSTRAINTS"} \
+  /work/.wheel/*.whl pytest pytest-timeout pytest-xdist pytest-randomly pytest-mock testcontainers
+pip freeze --disable-pip-version-check >"/out/freeze-$RUN.txt"
+quantum-pipeline --help >/dev/null
+mkdir /tmp/tests
+tar -C /work --exclude=./quantum_pipeline --exclude=./.wheel --exclude=./.git -cf - . | tar -C /tmp/tests -xf -
+cd /tmp/tests
+python - <<'PY'
+import quantum_pipeline
+assert "site-packages" in quantum_pipeline.__file__, quantum_pipeline.__file__
+PY
+# the Spark tests need Java and import the Airflow scripts
+ignore=(--ignore=tests/ml --ignore=tests/integration)
+while read -r file; do ignore+=("--ignore=$file"); done < <(grep -rlE 'pyspark|airflow' tests --include='test_*.py')
+python -m pytest tests -p no:cacheprovider -n 3 -m "not slow and not integration" "${ignore[@]}"
+EOF
+}
+
+# python_versions: the versions the package in $WORK is offered for.
+python_versions() {
+  sed -n 's/^ *"Programming Language :: Python :: \(3\.[0-9][0-9]*\)",*$/\1/p' "$WORK/pyproject.toml"
+}
+
+cmd_pythons() {
+  local src=stdin newest=false versions=() version run mode=locked out lock pids=() n=0 rc=0 started counts libs result
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --checkout) src=checkout ;;
+      --newest) newest=true mode=newest ;;
+      3.[0-9]|3.[0-9][0-9]) versions+=("$1") ;;
+      -*) bad_flag "$1" ;;
+      *) bad_usage "pythons: $1 is not a Python version such as 3.12" ;;
+    esac
+    shift
+  done
+  take_tree "$src"
+  ensure_dev_env "$WORK"
+  [ -n "${versions[*]-}" ] || mapfile -t versions < <(python_versions)
+  [ -n "${versions[*]-}" ] || die "no Python version in the classifiers of pyproject.toml"
+
+  out="$LOG_DIR/pythons-${WORK##*/run-}"
+  mkdir -p "$out" "$STACK_HOME/.cache/pip"
+  echo "pythons ($mode) on $TREE - results: $out" >&2
+  # The wheel and the locked versions; pip takes no extras in a constraints file.
+  # shellcheck disable=SC2016  # expands in the container
+  contain 2 "$DEV" -- bash -euc '
+    pip wheel -q --no-deps -w .wheel .
+    pdm export -q -L pdm.py310.lock -G default -G dev -f requirements --no-hashes | sed "s/\[[^]]*\]//" >.wheel/pdm.py310.lock.txt
+    pdm export -q -G default -G dev -f requirements --no-hashes | sed "s/\[[^]]*\]//" >.wheel/pdm.lock.txt
+  ' >"$out/wheel.log" 2>&1 || { tail -n 20 "$out/wheel.log" >&2; die "the wheel was not built - full log: $out/wheel.log"; }
+
+  for version in "${versions[@]}"; do
+    run="$version-$mode"
+    lock=""
+    [ "$newest" = true ] || case "$version" in 3.10|3.11) lock=/work/.wheel/pdm.py310.lock.txt ;; *) lock=/work/.wheel/pdm.lock.txt ;; esac
+    n=$((n + 1))
+    # contain counts its containers itself, but not across background jobs
+    CONTAIN_N=$((n * 10))
+    (
+      started="$(date +%s)"
+      rc=0
+      contain 3 "${DEV_BASE%%:*}:$version-slim-trixie" -e RUN="$run" -e CONSTRAINTS="$lock" -v "$out:/out" \
+        -v "$STACK_HOME/.cache/pip:/pip-cache" -- bash -c "$(python_job)" >"$out/$run.log" 2>&1 || rc=$?
+      echo "$rc $(($(date +%s) - started))" >"$out/$run.rc"
+    ) &
+    pids+=($!)
+    [ $((n % 2)) -ne 0 ] || { wait "${pids[@]}"; pids=(); }
+  done
+  wait
+
+  rc=0
+  printf 'run\tresult\tpassed\tfailed\tsecs\tversions\n' >"$out/pythons.tsv"
+  for version in "${versions[@]}"; do
+    run="$version-$mode"
+    counts="$(grep -E '^[0-9=].*(passed|failed|error).* in [0-9.]+s' "$out/$run.log" | tail -n 1 || true)"
+    libs="$(grep -iE '^(qiskit|qiskit-aer|qiskit-ibm-runtime|pyscf|numpy|scipy)==' "$out/freeze-$run.txt" 2>/dev/null | sed 's/==/ /' | paste -sd, - | sed 's/,/, /g' || true)"
+    result=ok
+    # no count means that the tests never ran
+    [ "$(cut -d' ' -f1 "$out/$run.rc")" = 0 ] && grep -q ' passed' <<<"$counts" || { result=FAILED; rc=1; }
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$run" "$result" "$(grep -oE '[0-9]+ passed' <<<"$counts" | cut -d' ' -f1)" \
+      "$(grep -oE '[0-9]+ (failed|error)' <<<"$counts" | awk '{ n += $1 } END { print n + 0 }')" "$(cut -d' ' -f2 "$out/$run.rc")" "$libs" >>"$out/pythons.tsv"
+    if [ "$result" = FAILED ]; then
+      echo "== Python $version ($mode) - full log: $out/$run.log"
+      grep -E '^(FAILED|ERROR)' "$out/$run.log" | cut -c1-200 | head -n 15 || tail -n 15 "$out/$run.log" | cut -c1-200
+    fi
+  done
+  awk -F'\t' 'NR > 1 { printf "Python %-12s %-6s %4s passed, %s failed  %dm%02ds  %s\n", $1, $2, $3, $4, $5 / 60, $5 % 60, $6 }' "$out/pythons.tsv"
+  echo "all results: $out"
+  return "$rc"
+}
+
 # --- Everything: `gpu-qp verify` -------------------------------------------------------------------
 
+# verify_runs: the result folders, newest first.
+verify_runs() {
+  [ ! -d "$VERIFY_DIR" ] || find "$VERIFY_DIR" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort -r
+}
+
 cmd_verify() {
-  local tree step rc failed=false begin table=""
+  local dir step rc n=0 failed=false begin secs previous gpu_image=true cpu_image=true found
   [ $# -eq 0 ] || bad_usage "verify takes a tree on stdin and no argument but --detach"
   [ ! -t 0 ] || no_tree
-  mkdir -p "$JOBS"
-  tree="$(mktemp "$JOBS/verify-XXXXXX")"
-  # shellcheck disable=SC2064  # the file name is fixed now, on purpose
-  trap "rm -f '$tree'" EXIT
-  cat >"$tree"
-  [ -s "$tree" ] || no_tree
+  previous="$(verify_runs | head -n 1)"
+  dir="$VERIFY_DIR/$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$dir"
+  cat >"$dir/tree.tar"
+  [ -s "$dir/tree.tar" ] || { rm -rf "$dir"; no_tree; }
+  printf 'step\tresult\tsecs\n' >"$dir/steps.tsv"
 
-  for step in "gate" "test" "sync --build" "check" "matrix --jobs 3"; do
+  for step in "${VERIFY_STEPS[@]}"; do
+    case "$step:$gpu_image:$cpu_image" in
+      "matrix --cpu"*:false|"matrix --jobs"*:false:*|check:false:*)
+        printf '%s\tskipped\t0\n' "$step" >>"$dir/steps.tsv"
+        continue ;;
+    esac
+    n=$((n + 1))
     echo "=== $step"
     begin="$(date +%s)"
     rc=0
     # shellcheck disable=SC2086  # a step is a command and its options
-    bash "$SELF" $step <"$tree" || rc=$?
-    table+="$(printf '  %-16s %-7s %s' "$step" "$([ "$rc" -eq 0 ] && echo ok || echo FAILED)" "$(fmt_secs $(($(date +%s) - begin)))")"$'\n'
+    bash "$SELF" $step <"$dir/tree.tar" 2>&1 | tee "$dir/$n-${step%% *}.out" || rc=$?
+    secs=$(($(date +%s) - begin))
+    printf '%s\t%s\t%s\n' "$step" "$([ "$rc" -eq 0 ] && echo ok || echo FAILED)" "$secs" >>"$dir/steps.tsv"
+
+    # the numbers of this step, for the comparison with later runs
+    found="$(sed -n 's/^all cases: //p; s/^all results: \(.*\)/\1\/pythons.tsv/p' "$dir/$n-${step%% *}.out" | tail -n 1)"
+    if [ -f "$found" ]; then
+      case "$step" in
+        "matrix --cpu"*) cp "$found" "$dir/matrix-cpu.tsv" ;;
+        matrix*) cp "$found" "$dir/matrix.tsv" ;;
+        pythons) cp "$found" "$dir/pythons.tsv" ;;
+        pythons*) tail -n +2 "$found" >>"$dir/pythons.tsv" ;;
+      esac
+    fi
+
     [ "$rc" -eq 0 ] || failed=true
     case "$rc:$step" in
       0:*) ;;
-      *:sync*|*:check) table+="  stopped: the matrix needs a working image"$'\n'; break ;;
+      *:sync*) gpu_image=false ;;
+      *:build*) cpu_image=false ;;
     esac
   done
+  rm -f "$dir/tree.tar"
 
+  {
+    awk -F'\t' 'NR > 1 { printf "  %-78s %-7s %dm%02ds\n", $1, $2, $3 / 60, $3 % 60 }' "$dir/steps.tsv"
+    [ -z "$previous" ] || python3 "$MATRIX_TOOL" compare "$previous" "$dir" "$MATRIX_CASES" || echo "the comparison with $previous failed"
+    echo "results: $dir"
+    if [ "$failed" = true ]; then echo "verify FAILED"; else echo "verify ok"; fi
+  } >"$dir/result.txt"
   echo "=== result"
-  printf '%s' "$table"
-  if [ "$failed" = true ]; then echo "verify FAILED"; return 1; fi
-  echo "verify ok"
+  cat "$dir/result.txt"
+  [ "$failed" = false ]
 }
 
 # --- Detached jobs: `gpu-qp build|matrix|test|gate|verify --detach` and `gpu-qp wait KIND` -------------------
@@ -2105,7 +2295,7 @@ case " $COMMANDS " in
   *" $command "*) if wants_help "$command" "$@"; then help_text "$command"; exit 0; fi ;;
 esac
 case "$command" in
-  verify|test|gate|sync|pull|build|check|run|py|matrix|scan)
+  verify|test|gate|pythons|sync|pull|build|check|run|py|matrix|scan)
     read_only_call "$command" "$@" || refuse_while_running
     detach_or_run "$command" "$@" ;;
   info|log|help|wait|reap)

@@ -61,6 +61,19 @@ check "missing: none" "$(python3 "$M" missing "$T/facts.json"; echo $?)" "$(prin
 echo '{"missing": ["--new-flag", "--basis x"], "cases": {}}' > "$T/gap.json"
 check "missing: named, rc 1" "$(python3 "$M" missing "$T/gap.json"; echo $?)" "$(printf -- '--new-flag, --basis x\n1')"
 
+# compare: two result folders
+mkdir "$T/old" "$T/new"
+for d in old new; do
+  printf 'id\tgroup\tmolecule\targs\nc1\tg\tH2\t--seed 1\nc2\tg\tH2\t--x\nc3\tg\tH2\t--seed 1\n' > "$T/c.tsv"
+  printf 'step\tresult\tsecs\ngate\tok\t300\n' > "$T/$d/steps.tsv"
+done
+row() { printf '%s\tg\t0\t%s\t%s\tBest energy: %s Ha\n' "$@"; }
+{ echo $'id\tgroup\texit\tsecs\tverdict\tdecisive'; row c1 10 pass -1.85; row c2 10 pass -1.85; row c3 10 pass -1.85; } > "$T/old/matrix.tsv"
+{ echo $'id\tgroup\texit\tsecs\tverdict\tdecisive'; row c1 90 pass -1.84; row c2 12 pass -1.70; row c3 10 fail -1.85; } > "$T/new/matrix.tsv"
+check "compare: verdict, seeded energy and time; not an unseeded energy" "$(python3 "$M" compare "$T/old" "$T/new" "$T/c.tsv" | sed 's/^  //' | paste -sd'|' -)" \
+  "compared with old: 3 changes|matrix.tsv c1: 10 s -> 90 s|matrix.tsv c1: best energy -1.85 -> -1.84|matrix.tsv c3: pass -> fail"
+check "compare: nothing changed" "$(python3 "$M" compare "$T/old" "$T/old" "$T/c.tsv" | head -n 1)" "compared with old: no changes"
+
 check "case file: ids are unique" "$(cut -f1 "$CASES" | sort | uniq -d)" ""
 check "case file: same: and needs name a case that comes first" "$(awk -F'\t' '
   { for (i = 11; i <= 12; i++) { want = $i; if (i == 12 && sub(/^same:/, "", want) == 0) want = ""; if (want != "" && !(want in seen)) print $1 } seen[$1] = 1 }' "$CASES")" ""

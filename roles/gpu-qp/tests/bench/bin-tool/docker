@@ -22,6 +22,11 @@ case "$1 ${2:-}" in
   "ps "*) case "$*" in *" -aq"*) ;; *) printf '%s\n' "${TOOL_PS:-}" | sed '/^$/d' ;; esac ;;
   "run "*)
     case "$*" in
+      *"-slim-trixie bash -c"*)
+        run=${all#*RUN=}; run=${run%% *}
+        printf 'qiskit==2.6.3\nnumpy==2.5.5\nzzz==1\n' > "$(sed 's/.*-v \([^ ]*\):\/out .*/\1/' <<< "${all%%$'\n'*}")/freeze-$run.txt"
+        case "$run" in "${TOOL_PY_FAIL:-none}") echo "FAILED tests/test_x.py::test_y"; echo "1 failed, 6 passed in 2.00s"; exit 1 ;; "${TOOL_PY_SILENT:-none}") exit 0 ;; esac
+        echo "7 passed in 2.00s"; exit 0 ;;
       *"-m pytest"*"-n 0"*) printf '%b' "${TOOL_PYTEST_ONE:-}"; exit "${TOOL_RC_ONE:-0}" ;;
       *"-m pytest"*) printf '%b' "${TOOL_PYTEST:-}"; exit "${TOOL_RC:-0}" ;;
       *"/probe/matrix.py probe"*) printf '%s' "${TOOL_FACTS:-{\"missing\": [], \"cases\": {\}\}}" ;;

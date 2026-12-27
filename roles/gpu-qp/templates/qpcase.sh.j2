@@ -12,6 +12,7 @@
 #   NONE      no input file selection (the case brings its own)
 # QPCASE_NEEDS_DIR=<work dir of an earlier case>: its run_configs/*.json is copied into this case's run_configs/, and
 # the token @CFG@ in the solver arguments becomes that file's path inside the container (a --dump, then a --load).
+# QPCASE_CPU_IMAGE=<image>: run in this image and without a GPU instead of the service's own.
 # Writes the combined output to <log-file> and prints one line: exit=<code> secs=<n>
 # (exit=124 means the time limit killed it, exit=98 that the needed configuration was missing).
 # The container is named gpu-qp-case-<matrix dir>-<case dir>. Killing the docker client does not stop its container,
@@ -84,9 +85,16 @@ stop_case
 pid=""
 trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; stop_case; exit 143' INT TERM HUP
 
+compose=(-f "$COMPOSE_FILE")
+if [ -n "${QPCASE_CPU_IMAGE:-}" ]; then
+  # !reset takes the GPU reservation away, and with it the CPU limit, which is set again here
+  printf 'services:\n  %s:\n    image: %s\n    deploy: !reset null\n    cpus: 2\n' "$SERVICE" "$QPCASE_CPU_IMAGE" >"$log.compose.yml"
+  compose+=(-f "$log.compose.yml")
+fi
+
 start=$(date +%s)
 # In the background, so that a signal reaches the trap at once instead of after the case.
-timeout -k 10 "$CASE_TIMEOUT" docker compose -f "$COMPOSE_FILE" run --rm -T --name "$cname" \
+timeout -k 10 "$CASE_TIMEOUT" docker compose "${compose[@]}" run --rm -T --name "$cname" \
   --user "$(id -u):$(id -g)" -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib \
   -v "$work:$CONTAINER_ROOT/gen" \
   -v "$work/run_configs:$CONTAINER_ROOT/run_configs" \
@@ -100,6 +108,7 @@ if [ "$code" = 124 ] || [ "$code" = 137 ]; then
   echo "qpcase.sh: the case hit its ${CASE_TIMEOUT} s limit; container $cname stopped and removed" >>"$log"
 fi
 stop_case
+rm -f "$log.compose.yml"
 if docker inspect "$cname" >/dev/null 2>&1; then
   echo "qpcase.sh: WARNING container $cname is still present after stop and rm" >>"$log"
   echo "qpcase.sh: container $cname could not be removed" >&2
