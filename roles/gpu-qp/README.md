@@ -9,6 +9,7 @@ next step.
 ```bash
 ssh gpu 'gpu-qp test tests/ml' < <(qp-tree)     # tests of the worktree you are in, uncommitted files included
 ssh gpu 'gpu-qp gate' < <(qp-tree)              # ruff, format, mypy, tests, docs; about 10 min
+ssh gpu 'gpu-qp verify' < <(qp-tree)            # everything: gate, tests, image, GPU check, matrix; about 90 min
 ssh gpu 'gpu-qp sync --build' < <(qp-tree)      # make the host checkout this tree and build the GPU image
 ssh gpu 'gpu-qp py - SEED=4' < probe.py         # a script in the GPU image, with SEED in its environment
 ssh gpu 'gpu-qp info'                           # is the host free, and what runs on it
@@ -92,13 +93,14 @@ while `nvidia-smi` works). `Dockerfile.gpu` therefore compiles on a CUDA image b
 |---|---|
 | `test [PYTEST-ARG]...` | pytest on the tree on stdin, in a folder and a container of its own: 4 at a time, then the tests marked `integration` one at a time, because they start containers and broke each other in parallel. Prints one line when all pass, otherwise the tracebacks (80 lines at most), the failed ids and the counts. `--checkout` tests the host checkout, `--image` uses the libraries of the built GPU image, `--jobs N`, `--rebuild-env`, `--detach` |
 | `gate` | ruff check, ruff format --check, mypy on `quantum_pipeline/`, the default tests and `mkdocs build --strict` on the tree on stdin (or `--checkout`): one line per step, the end of the output under a failed one; exit 1 names the first failing step |
+| `verify [--detach]` | everything in one command, always the same steps in the same order: `gate`, `test`, `sync --build`, `check`, `matrix --jobs 3`; ends on a table with one line per step, exit 1 when a step failed. Like `sync --build` it replaces the checkout and the image; about 90 min |
 | `sync [--build]` | make the host checkout equal the tree on stdin: base commit, then every file as sent, deletions included; the build revision becomes `<base>+patched-<tree hash>` |
 | `pull [--reset] [BRANCH]` | fast-forward the host checkout (switching branch first); `--reset` hard-resets to origin, also after a `sync` |
 | `build [--force] [--detach]` | build the image with `CUDA_ARCH`; skipped while the build fingerprint (args + source revision) matches; log in `logs/build-<UTC>.log` |
 | `check` | proves the image runs on the GPU (Bell circuit with `device="GPU"`, no CPU fallback; `ldd` over Aer) |
 | `run [--cpu] [OPTION]...` | one simulation, GPU by default; options override the role's defaults by name; output in `gen/<UTC>/` (`run.log`, `run.json`, report) |
 | `py [--gpu] [--in last] [FILE\|-] [NAME=VALUE]... [-- ARG...]` | run a Python script (file on the host or stdin) in the built image with the checkout's package first on the path; `--in last` uses the tree and the libraries of the newest `test` or `gate` run; files written to the working directory stay in `gen/py-<UTC>-<pid>/` |
-| `matrix [--group NAME]... [--only ID]... [--list] [--force] [--detach]` | the validation matrix (`files/matrix-cases.tsv`; `--list` prints every case and the count), 600 s per case; verdicts pass / fail / env (host limit) / info; prints the counts and the cases that did not pass; writes `gen/matrix-<UTC>/summary.tsv` and one log and work dir per case; exits 1 on any fail; all groups take hours; refuses to start while leftover containers run (`--force`); `GPU_QP_CASE_TIMEOUT=SECONDS` replaces the 600 s case limit (to test the timeout path); see "Matrix case file" below |
+| `matrix [--group NAME]... [--only ID]... [--jobs N] [--list] [--force] [--detach]` | the validation matrix (`files/matrix-cases.tsv`; `--list` prints every case and the count), 600 s per case; verdicts pass / fail / env (host limit) / info; prints the counts and the cases that did not pass; writes `gen/matrix-<UTC>/summary.tsv` and one log and work dir per case; exits 1 on any fail; `--jobs N` runs N shares of the groups side by side and joins the results; all groups take about 2 h, with `--jobs 3` about one; refuses to start while leftover containers run (`--force`); `GPU_QP_CASE_TIMEOUT=SECONDS` replaces the 600 s case limit (to test the timeout path); see "Matrix case file" below |
 | `scan [--all] [IMAGE]` | Trivy scan (`gpu_qp_trivy_image`) filtered as CI uploads (HIGH/CRITICAL with a fix, minus `.trivyignore`); JSON in `logs/scan-<UTC>.json` |
 | `info` | one screen: load, memory, disk, GPUs and their use, checkout, image and whether it matches the checkout, campaign, this tool's containers, other containers and busy processes, the newest build, matrix, test and gate; allowed during a campaign |
 | `log [build\|test\|gate\|env\|run] [-n LINES]`, `log matrix [CASE]` | the newest result of that kind with its age and whether it is still running: for `test` and `gate` the report, for `matrix` the counts and the cases that did not pass |
@@ -133,9 +135,19 @@ eight-column rows stay valid, and the header need not name them): `expect_file`,
   into this case and `@CFG@` in `args` becomes that file's path in the container, so a `--dump` then a `--load`
   is two rows. A needed case that did not pass gives this one `env`.
 - **`expect_energy`:** `VALUE+-TOL` against the last `Best energy: X Ha` line of the log, which is the
-  electronic energy (about -1.852 Ha for H2 at STO-3G; the total with nuclear repulsion is -1.137270 Ha), or
-  `total:VALUE+-TOL` against the last `Total energy (electronic + nuclear repulsion): X Ha` line; fails when
-  outside the tolerance or absent.
+  electronic energy (about -1.852 Ha for H2 at STO-3G; the total with nuclear repulsion is -1.137284 Ha), or
+  `total:VALUE+-TOL` against the last `Total energy (...): X Ha` line; fails when outside the tolerance or absent.
+  `same:CASE` wants the best energy of that case to the last digit, for repeated seeds and a `--dump` with its
+  `--load`; `env` when that case did not run.
+- **Checked without a column** (`files/matrix.py`), on every case that should succeed: the Hartree-Fock energy equals
+  the one PySCF gives without the solver, no total energy lies below the exact one (sampled runs get a margin of
+  8 Ha / sqrt(shots)), the step and evaluation limits held. The matrix computes the exact energies in the image
+  first, into `facts.json`.
+- **Every option has a case.** The same step compares the case file with the solver's own parser. A full matrix gets a
+  row `every-option`, which fails when an option, or a value of one with a fixed set, is in no case; a run of chosen
+  groups only prints a note. So a new solver option needs a row here.
+- **Group `exact`:** runs that must reach the exact energy: every optimiser on the analytic path, on Aer and on the
+  GPU, every simulation method and transpiler level, a stretched and a frozen-core molecule.
 - **Not covered:** Kafka delivery against a real broker (the `kafka` cases check argument handling and the
   failure path against a closed port), anything beyond a file's existence and fixed text (no PDF layout or plot
   checks), IBM hardware (no credentials on the host).
@@ -158,8 +170,9 @@ one-at-a-time part gets the Docker socket and the host's network, so that testco
 them on `localhost`; that is full control of the host's Docker, which the calling user has anyway. `gpu-qp
 fingerprint` ignores the dev images.
 
-Two workarounds for the container, both found on the host: the calling user has no passwd entry in the image, so Spark
-and Hadoop get `SPARK_USER`/`HADOOP_USER_NAME` (else every Spark test errors with "Invalid UID"); and the dev image
+Two workarounds for the container, both found on the host: the calling user has no passwd entry in the image, so so the
+host's `/etc/passwd` is mounted (else Spark tests fail with "Invalid UID"; since Spark 4.3 `HADOOP_USER_NAME` is not
+enough); and the dev image
 puts a small `git` wrapper first on the path that turns the exclude-only `--diff-filter=r` of the docs revision-date
 plugin into an explicit filter (Debian's git 2.47 selects nothing for it, so `mkdocs build --strict` warned "has no git
 logs" for every page). An extra `-q` hides

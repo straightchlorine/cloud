@@ -23,9 +23,10 @@ TRIVY_IMAGE="{{ gpu_qp_trivy_image }}"
 TRIVY_CACHE="{{ gpu_qp_home }}/.cache/trivy"
 # Present while the checkout differs from its commit (gpu-qp sync); holds the first 12 digits of the tree hash.
 PATCH_MARKER="$SOURCE/.git/gpu-qp-patch"
-# The validation matrix: the case list and the one-case runner, both installed by the role.
+# The validation matrix: the case list, the one-case runner and the checks, all installed by the role.
 MATRIX_CASES="$STACK_HOME/matrix-cases.tsv"
 MATRIX_RUNNER="$STACK_HOME/qpcase.sh"
+MATRIX_TOOL="$STACK_HOME/matrix.py"
 # The benchmark run trees, and the helpers with the sha256 of each file the role installed
 # there. bench.env and override.yml are rendered, so their hashes come from the templates.
 BENCH_ROOT="{{ gpu_qp_bench_path }}"
@@ -59,7 +60,7 @@ DEV_BASE="{{ gpu_qp_dev_python_base }}"
 DEV_PDM="{{ gpu_qp_dev_pdm_version }}"
 TEST_JOBS="{{ gpu_qp_test_jobs }}"
 
-COMMANDS="test gate sync pull build check run py matrix scan info log wait reap status start stop resume close runs fetch fingerprint help"
+COMMANDS="verify test gate sync pull build check run py matrix scan info log wait reap status start stop resume close runs fetch fingerprint help"
 
 # The usage line(s) of one command. The campaign commands live in the helper lib, which owns their synopsis.
 syn() {
@@ -69,11 +70,12 @@ syn() {
     build) echo "gpu-qp build [--force] [--detach]" ;;
     check) echo "gpu-qp check" ;;
     run) echo "gpu-qp run [--cpu] [SOLVER-OPTION]..." ;;
-    matrix) echo "gpu-qp matrix [--group NAME]... [--only ID]... [--list] [--force] [--detach]" ;;
+    matrix) echo "gpu-qp matrix [--group NAME]... [--only ID]... [--jobs N] [--list] [--force] [--detach]" ;;
     scan) echo "gpu-qp scan [--all] [IMAGE]" ;;
+    verify) echo "gpu-qp verify [--detach]   < <(qp-tree)" ;;
     test) echo "gpu-qp test [--checkout] [--image] [--jobs N] [--rebuild-env] [--detach] [PYTEST-ARG]...   < <(qp-tree)" ;;
     gate) echo "gpu-qp gate [--checkout] [--detach]   < <(qp-tree)" ;;
-    wait) echo "gpu-qp wait [build|matrix|test|gate] [--for SECONDS]" ;;
+    wait) echo "gpu-qp wait [build|matrix|test|gate|verify] [--for SECONDS]" ;;
     reap) echo "gpu-qp reap" ;;
     py) echo "gpu-qp py [--gpu] [--in last|RUN] [FILE|-] [NAME=VALUE]... [-- ARG...]" ;;
     info) echo "gpu-qp info" ;;
@@ -100,6 +102,7 @@ A call that takes over 2 min (gate, a build, a matrix): make it one background c
 Develop - refused while a campaign runs:
   test [PYTEST-ARG]...          tests of the tree on stdin, in parallel; container tests after them, one at a time
   gate                          the project's quality gate on the tree on stdin
+  verify                        everything: gate, tests, image, GPU check, matrix (about 90 min)
   sync [--build]                make the checkout equal the tree on stdin
   pull [--reset] [BRANCH]       fast-forward the checkout from origin (committed work only)
   build [--force]               build the GPU image from the checkout (1 to 40 min)
@@ -119,7 +122,7 @@ Campaigns - the thesis benchmark; one run at a time holds the host:
 Host - read-only, except reap:
   info                          host load, code, image, campaign, everything that runs here
   log [test|gate|build|run]     the result of the newest one; log matrix [CASE]: cases that did not pass
-  wait [KIND]                   return when the last --detach job (build, matrix, test, gate) ends, with its result
+  wait [KIND]                   return when the last --detach job (build, matrix, test, gate, verify) ends, with its result
   reap                          stop this tool's leftover containers and detached jobs
   fingerprint                   hash of the benchmark environment (prove a test changed nothing)
 
@@ -224,6 +227,8 @@ limit) of the solver on H2, LiH, BeH2 or NH3. Meant for a quiet host; the cases 
   --group NAME  only that group (repeatable): opt-fast opt-gpu opt-shots sim noise init budget io repro
                 scale errors doc-example
   --only ID     only that case (repeatable; a union with --group)
+  --jobs N      N groups of cases side by side (a container may use 2 cores); the results are joined into one matrix
+                folder. Not together with --only
   --list        print the selected cases (id, group, molecule, size, expectation) on STDERR and run
                 nothing; allowed during a campaign
   --force       start although containers of an earlier command are still running
@@ -241,7 +246,12 @@ The case file $MATRIX_CASES holds $(matrix_total) cases, one row each, tab separ
   needs             an earlier case id: it runs first, also under --only; its run_configs/*.json is copied into this
                     case and @CFG@ in args becomes its path in the container (a --dump, then a --load)
   expect_energy     VALUE+-TOL checked against the last 'Best energy: X Ha' line of the log (the electronic energy);
-                    total:VALUE+-TOL against the last 'Total energy (electronic + nuclear repulsion): X Ha' line
+                    total:VALUE+-TOL against the last 'Total energy (...): X Ha' line; same:CASE wants the best energy
+                    of that case to the last digit (env when it did not run)
+Checked on every case that should succeed, without a column: the Hartree-Fock energy equals the one PySCF gives on its
+own, no energy lies below the exact one (sampled runs get a margin), the step and evaluation limits held. The exact
+energies are computed in the image at the start (facts.json). A full matrix also fails when an option of the solver, or
+a value of one, is in no case (row every-option).
 The matrix stops after the first case when the host cannot create the container at all (it would fail every case).
 Leftovers: it refuses to start while containers of another gpu-qp command are still running (they distort
 every timing) and lists them with their age; stop them with gpu-qp reap, or add --force to go on.
@@ -251,7 +261,8 @@ Container: one per case, named gpu-qp-case-matrix-<UTC>-<id>. A case that hits i
 Environment: GPU_QP_CASE_TIMEOUT=SECONDS replaces the 600 s limit of a case (to test the timeout path, e.g.
           GPU_QP_CASE_TIMEOUT=20 gpu-qp matrix --only ex-exa-151: exit 124, verdict fail, no container left).
 Changes:  only $GEN_DIR/matrix-<UTC>/ : <id>.log per case, <id>/ (its work dir: gen outputs, run_configs/),
-          progress (one line per finished case) and summary.tsv (id, group, exit, secs, verdict, decisive line).
+          progress (one line per finished case) and summary.tsv (id, group, exit, secs, verdict, decisive line);
+          facts.json and probe.log.
 Duration: all cases about 2 h or more (the case file's est_s column has the estimate per case: --list); the
           opt-fast group about 15 s a case.
 Exit:     0 no case failed; 1 a case failed or the selection failed; 2 unknown group or case, wrong usage.
@@ -298,6 +309,21 @@ Container tests get the Docker socket and the host's network, that is full contr
 Refuses:  stdin without a tree (add --checkout to mean the host's); a running campaign.
 Exit:     0 all passed; 1 a test failed, none matched, or pytest broke; 2 wrong usage, also of pytest.
 Next:     gpu-qp log test shows the same report again, gpu-qp log test -n 200 the end of the full log
+EOF
+      ;;
+    verify) cat <<EOF
+$(syn verify)
+
+Tests everything about the tree on stdin, always the same steps in the same order: gate, test, sync --build, check,
+matrix --jobs 3. Prints the output of each step and ends on a table with one line per step. Later steps run although
+gate, test or matrix failed; a failed build or GPU check ends it, because the matrix needs the image.
+  --detach  return at once; the result comes from: gpu-qp wait verify
+Changes:  as gpu-qp sync --build: it DESTROYS uncommitted edits in the host checkout and REPLACES $IMAGE.
+Refuses:  stdin without a tree; a running campaign.
+Duration: about 90 min; up to 40 min more when qiskit-aer is compiled again.
+Exit:     0 every step passed; 1 a step failed; 2 wrong usage.
+Next:     gpu-qp log matrix CASE for a failed case
+e.g.      ssh gpu 'gpu-qp verify' < <(qp-tree)      (one background call)
 EOF
       ;;
     gate) cat <<EOF
@@ -925,65 +951,16 @@ matrix_total() {
   if [ -f "$MATRIX_CASES" ]; then echo $(($(grep -c . "$MATRIX_CASES") - 1)); else echo 0; fi
 }
 
-# matrix_check LOG WORK FILE GREP ENERGY: the optional checks of a case that ran. Prints two lines: ok, fail or env,
-# and the reason. FILE is a glob relative to the case work dir (a leading gen/ is dropped: the container's gen/ is the
-# work dir itself); GREP is a fixed string that must occur in a matched file (! in front: must not); ENERGY is
-# VALUE+-TOL checked against the last 'Best energy: X Ha' line of LOG (electronic energy), or total:VALUE+-TOL against
-# the last 'Total energy (electronic + nuclear repulsion): X Ha' line.
-matrix_check() {
-  python3 - "$@" <<'PY'
-import glob
-import os
-import re
-import shutil
-import subprocess
-import sys
-
-log, work, pattern, needle, energy = sys.argv[1:6]
-
-
-def finish(status, why=""):
-    print(status)
-    print(why)
-    sys.exit(0)
-
-
-if pattern:
-    files = [f for f in sorted(glob.glob(os.path.join(work, pattern.removeprefix("gen/")))) if os.path.isfile(f)]
-    if not files:
-        finish("fail", f"no file matches {pattern}")
-    if needle:
-        absent = needle.startswith("!")
-        want = needle[1:] if absent else needle
-        texts = []
-        for path in files:
-            if path.lower().endswith(".pdf"):
-                tool = shutil.which("pdftotext")
-                if not tool:
-                    finish("env", "pdftotext is not installed on this host (apt install poppler-utils), so the PDF text was not checked")
-                texts.append(subprocess.run([tool, path, "-"], capture_output=True, text=True, check=False).stdout)
-            else:
-                texts.append(open(path, errors="replace").read())
-        found = any(want in text for text in texts)
-        if absent and found:
-            finish("fail", f"{pattern} contains {want!r}")
-        if not absent and not found:
-            finish("fail", f"{pattern} lacks {want!r}")
-
-if energy:
-    number = r"[-+]?[0-9]*[.]?[0-9]+(?:[eE][-+]?[0-9]+)?"
-    spec = re.fullmatch(rf"(total:)?\s*({number})\s*(?:\+-|\+/-|±)\s*({number})", energy)
-    if not spec:
-        finish("fail", f"expect_energy {energy!r} is not VALUE+-TOL (or total:VALUE+-TOL)")
-    line = r"Total energy \(electronic \+ nuclear repulsion\): " if spec.group(1) else r"Best energy: "
-    found = re.findall(line + "(" + number + ") Ha", open(log, errors="replace").read())
-    if not found:
-        finish("fail", f"no '{line.replace(chr(92), '')}X Ha' line in the log")
-    value, want, tol = float(found[-1]), float(spec.group(2)), float(spec.group(3))
-    if abs(value - want) > tol:
-        finish("fail", f"energy {value:.8f} is not within {tol:g} of {want:.8f}")
-finish("ok")
-PY
+# matrix_probe DIR: the exact energies of every case and the options without one, from the image itself, into
+# DIR/facts.json.
+matrix_probe() {
+  docker run --rm --name "gpu-qp-case-$(basename "$1")-probe" --userns=host --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib \
+    -v "$MATRIX_TOOL:/probe/matrix.py:ro" -v "$MATRIX_CASES:/probe/cases.tsv:ro" \
+    -v "$STACK_HOME/data/molecules.json:/probe/stack.json:ro" \
+    -v "$SOURCE/data/molecules.thesis.json:/probe/thesis.json:ro" \
+    --entrypoint python "$IMAGE" /probe/matrix.py probe /probe/cases.tsv /probe/stack.json /probe/thesis.json \
+    >"$1/facts.json" 2>"$1/probe.log"
 }
 
 # matrix_report DIR: the counts by verdict, then one row for every case that failed or met a host limit.
@@ -1000,8 +977,73 @@ matrix_report() {
   echo "all cases: $1/summary.tsv"
 }
 
+# matrix_parallel JOBS [GROUP]...: the groups in JOBS shares of about equal estimated time, each a matrix of its own.
+# Cases that depend on each other are in one group. The shares end up in one folder, like a matrix run in one go.
+matrix_parallel() {
+  local jobs="$1" shares share pids=() n=0 dir first="" joined out coverage=pass uncovered="" started args group
+  shift
+  shares="$(python3 - "$MATRIX_CASES" "$jobs" "$@" <<'PY'
+import collections
+import csv
+import sys
+
+path, jobs, *groups = sys.argv[1:]
+with open(path, encoding="utf-8", newline="") as handle:
+    rows = list(csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE))
+size = collections.Counter()
+for row in rows:
+    size[row["group"]] += float(row["est_s"] or 0)
+unknown = [group for group in groups if group not in size]
+if unknown:
+    sys.exit(f"unknown group {unknown[0]} (known: {' '.join(sorted(size))})")
+shares = [[0, []] for _ in range(int(jobs))]
+for group, seconds in size.most_common():
+    if not groups or group in groups:
+        smallest = min(shares, key=lambda share: share[0])
+        smallest[0] += seconds
+        smallest[1].append(group)
+print("\n".join(" ".join(names) for _, names in shares if names))
+PY
+  )" || bad_usage "matrix: no such group"
+
+  started="$(date +%s)"
+  joined="$GEN_DIR/matrix-$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$joined"
+  while read -r -u 3 share; do
+    sleep 1 # a matrix folder is named after the second it starts in
+    args=()
+    for group in $share; do args+=(--group "$group"); done
+    n=$((n + 1))
+    bash "$SELF" matrix --force "${args[@]}" >"$joined/share-$n.out" 2>&1 </dev/null &
+    pids+=($!)
+  done 3<<<"$shares"
+  # shellcheck disable=SC2064  # the pids are fixed now, on purpose
+  trap "kill ${pids[*]} 2>/dev/null; exit 143" INT TERM HUP
+  wait "${pids[@]}" || true
+
+  printf 'id\tgroup\texit\tsecs\tverdict\tdecisive\n' >"$joined/summary.tsv"
+  for out in "$joined"/share-*.out; do
+    dir="$(sed -n 's/^matrix: .* -> //p' "$out" | head -n 1)"
+    if [ -z "$dir" ] || ! grep -q '^finished in ' "$out"; then
+      printf 'share\t-\t-\t0\tfail\t%s\n' "ended early: $(tail -n 1 "$out" | tr -d '\t' | cut -c1-200)" >>"$joined/summary.tsv"
+    fi
+    [ -n "$dir" ] || continue
+    first="${first:-$dir}"
+    tail -n +2 "$dir/summary.tsv" >>"$joined/summary.tsv"
+    find "$dir" -mindepth 1 -maxdepth 1 \( -type d -o -name '*.log' \) -exec ln -sfn -t "$joined" {} +
+  done
+  if [ $# -eq 0 ] && [ -n "$first" ]; then
+    uncovered="$(python3 "$MATRIX_TOOL" missing "$first/facts.json")" || coverage=fail
+    printf 'every-option\tcoverage\t-\t0\t%s\t%s\n' "$coverage" "${uncovered:+no case uses: $uncovered}" >>"$joined/summary.tsv"
+  fi
+
+  echo "finished in $(fmt_secs $(($(date +%s) - started)))"
+  matrix_report "$joined"
+  ! awk -F'\t' 'NR > 1 && $5 == "fail" { found = 1 } END { exit !found }' "$joined/summary.tsv"
+}
+
 cmd_matrix() {
-  local groups=() only=() list=false force=false
+  local groups=() only=() list=false force=false jobs=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --force) force=true ;;
@@ -1011,12 +1053,22 @@ cmd_matrix() {
         shift ;;
       --group=*) groups+=("${1#--group=}") ;;
       --only=*) only+=("${1#--only=}") ;;
+      --jobs)
+        [ $# -ge 2 ] && [[ $2 =~ ^[1-9]$ ]] || bad_usage "matrix: --jobs needs a number from 1 to 9"
+        jobs="$2"
+        shift ;;
       --list) list=true ;;
       *) bad_flag "$1" ;;
     esac
     shift
   done
   [ -f "$MATRIX_CASES" ] || die "no case list at $MATRIX_CASES - deploy the role first"
+  if [ "$jobs" -gt 1 ] && [ "$list" = false ]; then
+    [ -z "${only[*]-}" ] || bad_usage "matrix: --jobs splits by group, so it does not go with --only"
+    leftover_guard "$force"
+    matrix_parallel "$jobs" ${groups[@]+"${groups[@]}"}
+    return
+  fi
 
   # Select in Python: a tab-separated read in bash collapses the empty columns.
   # Selected rows come back separated by the unit separator (0x1f), which does not collapse.
@@ -1100,6 +1152,7 @@ PY
   require_checkout
   require_image
   [ -f "$MATRIX_RUNNER" ] || die "no case runner at $MATRIX_RUNNER - deploy the role first"
+  [ -f "$MATRIX_TOOL" ] || die "no checks at $MATRIX_TOOL - deploy the role first"
 
   local matrix_dir total n=0 started
   matrix_dir="$GEN_DIR/matrix-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -1113,6 +1166,15 @@ PY
   started="$(date +%s)"
   printf 'id\tgroup\texit\tsecs\tverdict\tdecisive\n' >"$matrix_dir/summary.tsv"
   echo "matrix: $total cases (of $(matrix_total) in the case file) -> $matrix_dir"
+  matrix_probe "$matrix_dir" || die "matrix: no reference energies: $(tail -n 1 "$matrix_dir/probe.log" | cut -c1-300) - full log: $matrix_dir/probe.log"
+  local uncovered="" coverage=pass
+  uncovered="$(python3 "$MATRIX_TOOL" missing "$matrix_dir/facts.json")" || coverage=fail
+  # Every option needs a case. A run of a few chosen cases only says so; the full matrix fails.
+  if [ -z "${groups[*]-}${only[*]-}" ]; then
+    printf 'every-option\tcoverage\t-\t0\t%s\t%s\n' "$coverage" "${uncovered:+no case uses: $uncovered}" >>"$matrix_dir/summary.tsv"
+  elif [ "$coverage" = fail ]; then
+    echo "note: no case uses: $uncovered"
+  fi
 
   # Cases come in on fd 3: the container must not read the loop's stdin.
   local id group molecule args want_exit want_substr want_file want_grep needs want_energy
@@ -1136,20 +1198,20 @@ PY
       code="${line#exit=}"; code="${code%% *}"
       secs="${line##*secs=}"
 
-      local ok=true
-      [ -z "$want_exit" ] || [ "$code" = "$want_exit" ] || ok=false
+      local ok=true extra_status=ok extra_why=""
       if [ -n "$want_substr" ]; then
         if [ "${want_substr:0:1}" = "!" ]; then
-          if grep -qF -- "${want_substr:1}" "$log"; then ok=false; fi
+          if grep -qF -- "${want_substr:1}" "$log"; then ok=false extra_why="the log has '${want_substr:1}'"; fi
         else
-          grep -qF -- "$want_substr" "$log" || ok=false
+          grep -qF -- "$want_substr" "$log" || { ok=false; extra_why="the log lacks '$want_substr'"; }
         fi
       fi
-      [ "$code" != 124 ] && [ "$code" != 99 ] && [ "$code" != 98 ] || ok=false
+      [ -z "$want_exit" ] || [ "$code" = "$want_exit" ] || { ok=false; extra_why="exit $code instead of $want_exit"; }
+      [ "$code" != 99 ] && [ "$code" != 98 ] || ok=false
+      [ "$code" != 124 ] || { ok=false; extra_why="stopped at the time limit"; }
 
-      local extra_status=ok extra_why=""
-      if [ "$ok" = true ] && [ -n "$want_file$want_energy" ]; then
-        { read -r extra_status; read -r extra_why; } < <(matrix_check "$log" "$work" "$want_file" "$want_grep" "$want_energy")
+      if [ "$ok" = true ]; then
+        { read -r extra_status; read -r extra_why; } < <(python3 "$MATRIX_TOOL" check "$log" "$work" "$want_file" "$want_grep" "$want_energy" "$matrix_dir/facts.json" "$id")
       fi
 
       if [ "$ok" = true ] && [ "$extra_status" != ok ]; then
@@ -1542,7 +1604,7 @@ contain() {
   docker run --rm --name "gpu-qp-dev-$(basename "$WORK")-$CONTAIN_N" --userns=host --user "$(id -u):$(id -g)" --cpus "$cpus" --memory 16g \
     -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib -e PYTHONDONTWRITEBYTECODE=1 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    -e SPARK_USER=gpuqp -e HADOOP_USER_NAME=gpuqp \
+    -v /etc/passwd:/etc/passwd:ro \
     -v "$WORK:/work" -w /work ${opts[@]+"${opts[@]}"} "$image" "$@" </dev/null
 }
 
@@ -1767,7 +1829,7 @@ cmd_py() {
   guard_signals "gpu-qp-py-$$"
   docker run --rm -i --name "gpu-qp-py-$$" --userns=host --user "$(id -u):$(id -g)" ${gpu[@]+"${gpu[@]}"} \
     -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/src:/opt/testtools \
-    -e SPARK_USER=gpuqp -e HADOOP_USER_NAME=gpuqp ${env[@]+"${env[@]}"} \
+    -v /etc/passwd:/etc/passwd:ro ${env[@]+"${env[@]}"} \
     -v "$src:/src:ro" -v "$out:/out" -w /out --entrypoint python "$image" - ${args[@]+"${args[@]}"} || rc=$?
   rmdir "$out" 2>/dev/null || echo "files the script wrote to /out: $out" >&2
   return "$rc"
@@ -1839,10 +1901,43 @@ cmd_reap() {
   echo "[OK] no container of this tool is running"
 }
 
-# --- Detached jobs: `gpu-qp build|matrix|test|gate --detach` and `gpu-qp wait KIND` -------------------
+# --- Everything: `gpu-qp verify` -------------------------------------------------------------------
+
+cmd_verify() {
+  local tree step rc failed=false begin table=""
+  [ $# -eq 0 ] || bad_usage "verify takes a tree on stdin and no argument but --detach"
+  [ ! -t 0 ] || no_tree
+  mkdir -p "$JOBS"
+  tree="$(mktemp "$JOBS/verify-XXXXXX")"
+  # shellcheck disable=SC2064  # the file name is fixed now, on purpose
+  trap "rm -f '$tree'" EXIT
+  cat >"$tree"
+  [ -s "$tree" ] || no_tree
+
+  for step in "gate" "test" "sync --build" "check" "matrix --jobs 3"; do
+    echo "=== $step"
+    begin="$(date +%s)"
+    rc=0
+    # shellcheck disable=SC2086  # a step is a command and its options
+    bash "$SELF" $step <"$tree" || rc=$?
+    table+="$(printf '  %-16s %-7s %s' "$step" "$([ "$rc" -eq 0 ] && echo ok || echo FAILED)" "$(fmt_secs $(($(date +%s) - begin)))")"$'\n'
+    [ "$rc" -eq 0 ] || failed=true
+    case "$rc:$step" in
+      0:*) ;;
+      *:sync*|*:check) table+="  stopped: the matrix needs a working image"$'\n'; break ;;
+    esac
+  done
+
+  echo "=== result"
+  printf '%s' "$table"
+  if [ "$failed" = true ]; then echo "verify FAILED"; return 1; fi
+  echo "verify ok"
+}
+
+# --- Detached jobs: `gpu-qp build|matrix|test|gate|verify --detach` and `gpu-qp wait KIND` -------------------
 
 JOBS="$STACK_HOME/jobs"
-JOB_KINDS="build matrix test gate"
+JOB_KINDS="build matrix test gate verify"
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 
 # shortcut: a pid reused after a host restart reads as alive; the .rc file settles every job that ended normally.
@@ -1867,7 +1962,7 @@ start_job() {
   # The caller's stdin ends with this call, so the tree is stored for the job first.
   case "$kind $* " in
     *" --checkout "*) ;;
-    "test "*|"gate "*)
+    "test "*|"gate "*|"verify "*)
       [ ! -t 0 ] || no_tree
       input="$JOBS/$kind.tree"
       cat >"$input"
@@ -1932,7 +2027,7 @@ cmd_wait() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --for) [ $# -ge 2 ] && [[ $2 =~ ^[0-9]+$ ]] || bad_usage "wait: --for needs a number of seconds"; for_s="$2"; shift ;;
-      build|matrix|test|gate) kind="$1" ;;
+      build|matrix|test|gate|verify) kind="$1" ;;
       -*) bad_flag "$1" ;;
       *) kind="$(closest "$1" "${kinds[@]}")"; bad_usage "wait: no job called $1${kind:+ (did you mean $kind?)}; the jobs are: $JOB_KINDS" ;;
     esac
@@ -2010,7 +2105,7 @@ case " $COMMANDS " in
   *" $command "*) if wants_help "$command" "$@"; then help_text "$command"; exit 0; fi ;;
 esac
 case "$command" in
-  test|gate|sync|pull|build|check|run|py|matrix|scan)
+  verify|test|gate|sync|pull|build|check|run|py|matrix|scan)
     read_only_call "$command" "$@" || refuse_while_running
     detach_or_run "$command" "$@" ;;
   info|log|help|wait|reap)

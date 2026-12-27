@@ -24,6 +24,7 @@ case "$1 ${2:-}" in
     case "$*" in
       *"-m pytest"*"-n 0"*) printf '%b' "${TOOL_PYTEST_ONE:-}"; exit "${TOOL_RC_ONE:-0}" ;;
       *"-m pytest"*) printf '%b' "${TOOL_PYTEST:-}"; exit "${TOOL_RC:-0}" ;;
+      *"/probe/matrix.py probe"*) printf '%s' "${TOOL_FACTS:-{\"missing\": [], \"cases\": {\}\}}" ;;
       *"--entrypoint python "*)
         vars=()
         while [ "$1" != - ]; do

@@ -100,13 +100,16 @@
   become: true
 
 - name: Install the validation matrix for gpu-qp matrix
-  # The case list sits next to the compose file, together with the runner for one case.
+  # The case list and its checks sit next to the compose file, together with the runner for one case.
   ansible.builtin.copy:
-    src: matrix-cases.tsv
-    dest: "{{ gpu_qp_home }}/matrix-cases.tsv"
+    src: "{{ item }}"
+    dest: "{{ gpu_qp_home }}/{{ item }}"
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
     mode: "0644"
+  loop:
+    - matrix-cases.tsv
+    - matrix.py
 
 - name: Install the validation matrix case runner
   ansible.builtin.template:

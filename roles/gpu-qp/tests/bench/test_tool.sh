@@ -161,12 +161,34 @@ cat > "$T/qpcase.sh" << 'EOF'
 echo "Error: case ${1##*/}" > "$1"
 case "$1" in *c2.log) echo "exit=1 secs=2" ;; *) echo "exit=0 secs=1" ;; esac
 EOF
+cp "$HERE/../../files/matrix.py" "$T/matrix.py"
 out=$(q matrix 2> /dev/null); rc=$?
 check "matrix: rc" "$rc" "1"
-check "matrix: counts and the failed case only" "$(grep -E '^[0-9]+ cases|^  (fail|pass)' <<< "$out" | tr -s ' ' | paste -sd'|' -)" "2 cases: 1 pass, 1 fail, 0 env, 0 info| fail c2 exit=1 2s Error: case c2.log"
+check "matrix: counts and the failed case only" "$(grep -E '^[0-9]+ cases|^  (fail|pass)' <<< "$out" | tr -s ' ' | paste -sd'|' -)" "3 cases: 2 pass, 1 fail, 0 env, 0 info| fail c2 exit=1 2s exit 1 instead of 0|Error: case c2.log"
 check "log matrix: the same rows" "$(q log matrix | grep -c '^  fail  c2 ')" "1"
 check "log matrix CASE: its log" "$(q log matrix c2 | tail -n 1)" "Error: case c2.log"
+gap='{"missing": ["--new-flag"], "cases": {}}'
+check "matrix: an option without a case fails the full matrix" "$(TOOL_FACTS=$gap q matrix 2> /dev/null | tr -s ' ' | grep -c '^ fail every-option .*no case uses: --new-flag')" "1"
+out=$(TOOL_FACTS=$gap q matrix --only c1 2> /dev/null); rc=$?
+check "matrix: a chosen case only mentions it" "$rc $(grep -c '^note: no case uses: --new-flag' <<< "$out")" "0 1"
+sed -i $'s/^c2\\tg\\t/c2\\tother\\t/' "$T/matrix-cases.tsv"
+out=$(q matrix --jobs 2 2> /dev/null); rc=$?
+check "matrix --jobs: two groups side by side, one result" "$rc $(grep -E '^[0-9]+ cases' <<< "$out")" "1 3 cases: 2 pass, 1 fail, 0 env, 0 info"
+check "matrix --jobs: the log of a case is found" "$(q log matrix c2 | tail -n 1)" "Error: case c2.log"
+check "matrix --jobs: an option without a case" "$(TOOL_FACTS=$gap q matrix --jobs 2 2> /dev/null | grep -c 'no case uses: --new-flag')" "1"
+q matrix --jobs 2 --only c1 > /dev/null 2>&1; check "matrix --jobs: not with --only" "$?" "2"
+q matrix --jobs 2 --group nosuch > /dev/null 2>&1; check "matrix --jobs: unknown group" "$?" "2"
 check "log matrix CASE: unknown" "$(q log matrix c9 2>&1 | grep -c 'no case c9')" "1"
+
+# 12b. verify: the steps in order, a table, and what stops it
+out=$("$QP_TREE" | q verify 2> /dev/null); rc=$?
+check "verify: a failed build ends it" "$rc $(grep -c '^  stopped: the matrix needs a working image' <<< "$out")" "1 1"
+mkdir docker; echo "FROM scratch" > docker/Dockerfile.gpu
+out=$("$QP_TREE" | q verify 2> /dev/null); rc=$?
+check "verify: steps in order" "$(grep '^=== ' <<< "$out" | paste -sd'|' -)" "=== gate|=== test|=== sync --build|=== check|=== matrix --jobs 3|=== result"
+check "verify: the failed step in the table, rc 1" "$rc $(sed -n '/^=== result/,$p' <<< "$out" | grep -c '^  matrix --jobs 3 *FAILED') $(tail -n 1 <<< "$out")" "1 1 verify FAILED"
+check "verify: no stored tree is left" "$(find "$T/jobs" -name 'verify-*' | wc -l)" "0"
+q verify < /dev/null > /dev/null 2>&1; check "verify: without a tree" "$?" "2"
 
 # 13. info names what others run; removed commands point at their successor
 out=$(TOOL_PS=$'ml-kafka (Up 2 hours)\nqpa-garage (Up 1 hour)\ngpu-qp-nvidia-gpu-exporter-1 (Up 3 days)' q info)

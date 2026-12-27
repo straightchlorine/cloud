@@ -103,6 +103,8 @@
     - help log
     - help test
     - help gate
+    - help verify
+    - verify extra
     - help py
     - help wait
     - help reap
@@ -139,8 +141,8 @@
     call: "{{ dict(gpu_qp_calls.results | map(attribute='item') | zip(gpu_qp_calls.results)) }}"
     help: "{{ call['help'].stdout }}"
     index_commands:
-      [test, gate, sync, pull, build, check, run, py, matrix, scan, start, status, runs, stop, resume, close, fetch,
-       info, log, wait, reap, fingerprint]
+      [verify, test, gate, sync, pull, build, check, run, py, matrix, scan, start, status, runs, stop, resume, close,
+       fetch, info, log, wait, reap, fingerprint]
     index_names: >-
       {{ help.splitlines() | select('match', '^  [a-z]') | map('regex_replace', '^  ([a-z]+).*$', '\1') | list }}
   ansible.builtin.assert:
@@ -207,6 +209,8 @@
       - call['test --jobs x'].rc == 2
       - call['test --jobs x'].stderr is search('--jobs needs a number')
       - call['gate extra'].rc == 2
+      - call['verify extra'].rc == 2
+      - call['help verify'].stdout is search('DESTROYS')
       - call['py --nope'].rc == 2
       - call['py a b'].rc == 2
       # With no checkout in the container they refuse naming the missing step, exit 1.

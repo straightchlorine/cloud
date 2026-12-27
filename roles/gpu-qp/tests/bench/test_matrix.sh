@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# The checks of `gpu-qp matrix` (files/matrix.py) on made-up logs, and the shape of the real case file.
+# Needs no Docker and no PySCF: the reference energies are given here.
+#   bash tests/bench/test_matrix.sh
+set -u
+. "$(dirname "$0")/lib.sh"
+setup_tree
+M=$HERE/../../files/matrix.py
+CASES=$HERE/../../files/matrix-cases.tsv
+
+cat > "$T/facts.json" << 'EOF'
+{"missing": [], "cases": {
+  "exact":   {"energies": [[-1.1167593, -1.1372838]], "shots": null, "noise": false, "max_steps": 30, "max_evaluations": 40},
+  "sampled": {"energies": [[-1.1167593, -1.1372838]], "shots": 1600, "noise": false, "max_steps": 30, "max_evaluations": 40},
+  "two":     {"energies": [[-1.1167593, -1.1372838], [-7.8618648, -7.8820966]], "shots": null, "noise": false, "max_steps": null, "max_evaluations": null}}}
+EOF
+
+# run_log FILE HF BEST TOTAL [EVALUATIONS STEPS]
+run_log() {
+  printf 'x - INFO - HF reference energy: %s Ha\nx - INFO - VQE completed %s evaluations over %s steps:\nx - INFO -   Best energy: %s Ha (evaluation 3)\nx - INFO -   Total energy (electronic + nuclear repulsion%s): %s Ha\n' \
+    "$2" "${5:-33}" "${6:-30}" "$3" "${7:-}" "$4" >> "$1"
+}
+# verdict LOG CASE [ENERGY] [FILE] [GREP]: "ok" or "fail: reason"
+verdict() { python3 "$M" check "$1" "$T/work" "${4:-}" "${5:-}" "${3:-}" "$T/facts.json" "$2" | paste -sd' ' - | sed 's/ $//; s/ /: /'; }
+
+mkdir -p "$T/work/run_configs"; echo '{"seed": 1}' > "$T/work/run_configs/a.json"
+run_log "$T/good.log" -1.116759 -1.85238818 -1.13728383
+run_log "$T/repeat.log" -1.116759 -1.85238818 -1.13728383
+run_log "$T/other.log" -1.116759 -1.85238817 -1.13728382
+run_log "$T/hf.log" -1.117000 -1.85238818 -1.13728383
+run_log "$T/below.log" -1.116759 -1.86 -1.14489566
+run_log "$T/steps.log" -1.116759 -1.85238818 -1.13728383 33 31
+run_log "$T/evals.log" -1.116759 -1.85238818 -1.13728383 41 30
+run_log "$T/two.log" -1.116759 -1.85 -1.1348
+run_log "$T/one.log" -1.116759 -1.85 -1.1348
+run_log "$T/two.log" -7.861865 -1.077 -7.8810 9 8 ' + frozen core'
+: > "$T/quiet.log"
+
+check "a good run passes" "$(verdict "$T/good.log" exact)" "ok"
+check "another Hartree-Fock energy fails" "$(verdict "$T/hf.log" exact)" "fail: Hartree-Fock energy -1.117000, PySCF alone gives -1.116759"
+check "an energy below the exact one fails" "$(verdict "$T/below.log" exact)" "fail: total energy -1.14489566 lies below the exact energy -1.13728380"
+check "a sampled run has a margin" "$(verdict "$T/below.log" sampled)" "ok"
+check "too many steps fail" "$(verdict "$T/steps.log" exact)" "fail: 31 steps, the limit was 30"
+check "too many evaluations fail" "$(verdict "$T/evals.log" exact)" "fail: 41 evaluations, the limit was 40"
+check "every molecule is checked, frozen core included" "$(verdict "$T/two.log" two)" "ok"
+check "a missing molecule fails" "$(verdict "$T/one.log" two)" "fail: 1 results in the log for 2 molecules"
+check "a quiet log has nothing to check" "$(verdict "$T/quiet.log" exact)" "ok"
+check "a case without facts is not checked" "$(verdict "$T/below.log" unknown)" "ok"
+
+check "energy: inside" "$(verdict "$T/good.log" exact 'total:-1.1372838+-0.000002')" "ok"
+check "energy: outside" "$(verdict "$T/good.log" exact 'total:-1.1372+-0.00001')" "fail: energy -1.13728383 is not within 1e-05 of -1.13720000"
+check "energy: frozen core line" "$(verdict "$T/two.log" two 'total:-7.881+-0.0001')" "ok"
+check "energy: malformed" "$(verdict "$T/good.log" exact 'abc' | cut -c1-29)" "fail: expect_energy 'abc' is "
+check "same: equal to the last digit" "$(verdict "$T/repeat.log" exact same:good)" "ok"
+check "same: one digit off fails" "$(verdict "$T/other.log" exact same:good | cut -c1-17)" "fail: best energy"
+check "same: the other did not run" "$(verdict "$T/good.log" exact same:nothing | cut -d: -f1)" "env"
+check "file: found" "$(verdict "$T/good.log" exact '' 'run_configs/*.json' '"seed": 1')" "ok"
+check "file: lacks the text" "$(verdict "$T/good.log" exact '' 'run_configs/*.json' '"seed": 2' | cut -d: -f1)" "fail"
+
+check "missing: none" "$(python3 "$M" missing "$T/facts.json"; echo $?)" "$(printf '\n0')"
+echo '{"missing": ["--new-flag", "--basis x"], "cases": {}}' > "$T/gap.json"
+check "missing: named, rc 1" "$(python3 "$M" missing "$T/gap.json"; echo $?)" "$(printf -- '--new-flag, --basis x\n1')"
+
+check "case file: ids are unique" "$(cut -f1 "$CASES" | sort | uniq -d)" ""
+check "case file: same: and needs name a case that comes first" "$(awk -F'\t' '
+  { for (i = 11; i <= 12; i++) { want = $i; if (i == 12 && sub(/^same:/, "", want) == 0) want = ""; if (want != "" && !(want in seen)) print $1 } seen[$1] = 1 }' "$CASES")" ""
+finish
