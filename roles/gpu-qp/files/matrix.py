@@ -30,12 +30,13 @@ from pathlib import Path
 NUMBER = r"[-+]?[0-9]*[.]?[0-9]+(?:[eE][-+]?[0-9]+)?"
 HF_LINE = rf"HF reference energy: ({NUMBER}) Ha"
 BEST_LINE = rf"Best energy: ({NUMBER}) Ha"
+EXACT_LINE = rf"Exact energy: (?:({NUMBER}) Ha|not available)"
 TOTAL_LINE = rf"Total energy \(electronic \+ nuclear repulsion(?: \+ frozen core)?\): ({NUMBER}) Ha"
 
 # Above this size of the exact problem PySCF needs minutes; such a case has no exact energy.
 MAX_DETERMINANTS = 1_000_000
-# The log rounds the Hartree-Fock energy to 6 digits and the total energy to 8.
-HF_TOLERANCE = 2e-6
+# The log rounds the Hartree-Fock and the exact energy to 6 digits and the total energy to 8.
+REFERENCE_TOLERANCE = 2e-6
 EXACT_TOLERANCE = 1e-6
 
 
@@ -76,8 +77,12 @@ def reference(molecule, basis, frozen, scale):
     active = mcscf.CASCI(mean_field, orbitals, (up, down))
     one_body, constant = active.get_h1eff()
     two_body = ao2mo.restore(1, active.get_h2eff(), orbitals)
-    energy, _ = fci.direct_spin1.kernel(one_body, two_body, orbitals, (up, down), conv_tol=1e-11)
-    return float(mean_field.e_tot), float(energy + constant)
+    # one state is not enough: with degenerate states the solver can miss the lowest one
+    energies, _ = fci.direct_spin1.kernel(
+        one_body, two_body, orbitals, (up, down), conv_tol=1e-11, max_cycle=300,
+        nroots=min(4, comb(orbitals, up) * comb(orbitals, down)),
+    )  # fmt: skip
+    return float(mean_field.e_tot), float(min(energies.ravel()) + constant)
 
 
 def read_cases(path):
@@ -238,6 +243,7 @@ def check_physics(text, fact):
     """Checks that hold for every run: no expectation in the case file is needed."""
     hartree_fock = [float(x) for x in re.findall(HF_LINE, text)]
     totals = [float(x) for x in re.findall(TOTAL_LINE, text)]
+    logged_exact = re.findall(EXACT_LINE, text)
     if not hartree_fock and not totals:
         return "ok", ""  # --log-level WARNING or ERROR prints no energies
 
@@ -245,13 +251,29 @@ def check_physics(text, fact):
     if len(hartree_fock) != len(expected) or len(totals) != len(expected):
         return "fail", f"{len(totals)} results in the log for {len(expected)} molecules"
 
+    if len(logged_exact) != len(expected):
+        return "fail", f"{len(logged_exact)} exact energies in the log for {len(expected)} molecules"
+
     # a sampled energy scatters around the true one, by about 2 Ha / sqrt(shots) for these molecules
     slack = 8 / sqrt(fact["shots"]) if fact["shots"] else EXACT_TOLERANCE
-    for (want_hf, exact), hf, total in zip(expected, hartree_fock, totals):
-        if abs(hf - want_hf) > HF_TOLERANCE:
+    below = []
+
+    for (want_hf, exact), hf, logged, total in zip(expected, hartree_fock, logged_exact, totals):
+        if abs(hf - want_hf) > REFERENCE_TOLERANCE:
             return "fail", f"Hartree-Fock energy {hf:.6f}, PySCF alone gives {want_hf:.6f}"
-        if exact is not None and total < exact - slack:
-            return "fail", f"total energy {total:.8f} lies below the exact energy {exact:.8f}"
+
+        if exact is None:
+            continue
+
+        if not logged or abs(float(logged) - exact) > REFERENCE_TOLERANCE:
+            return "fail", f"exact energy {logged or 'not available'}, PySCF alone gives {exact:.6f}"
+
+        if total < exact - slack:
+            below.append(f"total energy {total:.8f} lies below the exact energy {exact:.8f}")
+
+    # a run may end there when it says so itself
+    if len(below) > text.count("Outcome: invalid"):
+        return "fail", below[0]
 
     for evaluations, steps in re.findall(r"completed (\d+) evaluations(?: over (\d+) steps)?", text):
         if fact["max_steps"] and steps and int(steps) > fact["max_steps"]:

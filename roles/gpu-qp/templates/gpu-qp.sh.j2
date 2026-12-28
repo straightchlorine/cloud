@@ -58,6 +58,7 @@ DEFAULT_OPTIMIZER="{{ gpu_qp_optimizer }}"
 CPU_IMAGE="quantum-pipeline:cpu-verify"
 # What `gpu-qp verify` runs, in this order, and where it keeps the results.
 VERIFY_DIR="$STACK_HOME/verify"
+# --force: another session's test run may slow the matrix, but must not cost the two hours before it.
 VERIFY_STEPS=(
   "gate"
   "test"
@@ -65,9 +66,9 @@ VERIFY_STEPS=(
   "pythons --newest"
   "sync --build"
   "check"
-  "matrix --jobs 3"
+  "matrix --force --jobs 3"
   "build --cpu"
-  "matrix --cpu --jobs 3 --group exact --group cross --group input --group io --group config"
+  "matrix --force --cpu --jobs 3 --group exact --group cross --group input --group io --group config"
 )
 # The dev environment of `gpu-qp test`, `gate` and `py`: image, Python base, pdm version, default parallelism.
 DEV_IMAGE="{{ gpu_qp_dev_image }}"
@@ -1981,9 +1982,9 @@ python - <<'PY'
 import quantum_pipeline
 assert "site-packages" in quantum_pipeline.__file__, quantum_pipeline.__file__
 PY
-# the Spark tests need Java and import the Airflow scripts
+# the Spark tests need Java and import the Airflow scripts, by name since the path is set in a conftest.py
 ignore=(--ignore=tests/ml --ignore=tests/integration)
-while read -r file; do ignore+=("--ignore=$file"); done < <(grep -rlE 'pyspark|airflow' tests --include='test_*.py')
+while read -r file; do ignore+=("--ignore=$file"); done < <(grep -rlE 'pyspark|airflow|quantum_(incremental|ml_feature)_processing' tests --include='test_*.py')
 python -m pytest tests -p no:cacheprovider -n 3 -m "not slow and not integration" "${ignore[@]}"
 EOF
 }
@@ -2081,7 +2082,7 @@ cmd_verify() {
 
   for step in "${VERIFY_STEPS[@]}"; do
     case "$step:$gpu_image:$cpu_image" in
-      "matrix --cpu"*:false|"matrix --jobs"*:false:*|check:false:*)
+      "matrix --force --cpu"*:false|"matrix --force --jobs"*:false:*|check:false:*)
         printf '%s\tskipped\t0\n' "$step" >>"$dir/steps.tsv"
         continue ;;
     esac
@@ -2098,7 +2099,7 @@ cmd_verify() {
     found="$(sed -n 's/^all cases: //p; s/^all results: \(.*\)/\1\/pythons.tsv/p' "$dir/$n-${step%% *}.out" | tail -n 1)"
     if [ -f "$found" ]; then
       case "$step" in
-        "matrix --cpu"*) cp "$found" "$dir/matrix-cpu.tsv" ;;
+        "matrix --force --cpu"*) cp "$found" "$dir/matrix-cpu.tsv" ;;
         matrix*) cp "$found" "$dir/matrix.tsv" ;;
         pythons) cp "$found" "$dir/pythons.tsv" ;;
         pythons*) tail -n +2 "$found" >>"$dir/pythons.tsv" ;;

@@ -141,10 +141,10 @@ eight-column rows stay valid, and the header need not name them): `expect_file`,
   `max:hf+TOL` wants a total energy of at most the run's Hartree-Fock energy plus TOL.
   `same:CASE` wants the best energy of that case to the last digit, for repeated seeds and a `--dump` with its
   `--load`; `env` when that case did not run.
-- **Checked without a column** (`files/matrix.py`), on every case that should succeed: the Hartree-Fock energy equals
-  the one PySCF gives without the solver, no total energy lies below the exact one (sampled runs get a margin of
-  8 Ha / sqrt(shots)), the step and evaluation limits held. The matrix computes the exact energies in the image
-  first, into `facts.json`.
+- **Checked without a column** (`files/matrix.py`), on every case that should succeed: the Hartree-Fock and the
+  exact energy equal the ones PySCF gives without the solver, no total energy lies below the exact one unless the
+  run itself logs `Outcome: invalid` (sampled runs get a margin of 8 Ha / sqrt(shots)), the step and evaluation
+  limits held. The matrix computes the exact energies in the image first, into `facts.json`.
 - **Every option has a case.** The same step compares the case file with the solver's own parser. A full matrix gets a
   row `every-option`, which fails when an option, a value of one with a fixed set, or a pair of ansatz and basis
   set is in no case; a run of chosen

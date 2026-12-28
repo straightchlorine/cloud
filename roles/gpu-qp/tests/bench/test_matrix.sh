@@ -11,14 +11,15 @@ CASES=$HERE/../../files/matrix-cases.tsv
 cat > "$T/facts.json" << 'EOF'
 {"missing": [], "cases": {
   "exact":   {"energies": [[-1.1167593, -1.1372838]], "shots": null, "noise": false, "max_steps": 30, "max_evaluations": 40},
+  "large":   {"energies": [[-1.1167593, null]], "shots": null, "noise": false, "max_steps": null, "max_evaluations": null},
   "sampled": {"energies": [[-1.1167593, -1.1372838]], "shots": 1600, "noise": false, "max_steps": 30, "max_evaluations": 40},
   "two":     {"energies": [[-1.1167593, -1.1372838], [-7.8618648, -7.8820966]], "shots": null, "noise": false, "max_steps": null, "max_evaluations": null}}}
 EOF
 
-# run_log FILE HF BEST TOTAL [EVALUATIONS STEPS]
+# run_log FILE HF BEST TOTAL [EVALUATIONS STEPS CORE EXACT]
 run_log() {
-  printf 'x - INFO - HF reference energy: %s Ha\nx - INFO - VQE completed %s evaluations over %s steps:\nx - INFO -   Best energy: %s Ha (evaluation 3)\nx - INFO -   Total energy (electronic + nuclear repulsion%s): %s Ha\n' \
-    "$2" "${5:-33}" "${6:-30}" "$3" "${7:-}" "$4" >> "$1"
+  printf 'x - INFO - HF reference energy: %s Ha\nx - INFO - Exact energy: %s\nx - INFO - VQE completed %s evaluations over %s steps:\nx - INFO -   Best energy: %s Ha (evaluation 3)\nx - INFO -   Total energy (electronic + nuclear repulsion%s): %s Ha\n' \
+    "$2" "${8:--1.137284 Ha}" "${5:-33}" "${6:-30}" "$3" "${7:-}" "$4" >> "$1"
 }
 # verdict LOG CASE [ENERGY] [FILE] [GREP]: "ok" or "fail: reason"
 verdict() { python3 "$M" check "$1" "$T/work" "${4:-}" "${5:-}" "${3:-}" "$T/facts.json" "$2" | paste -sd' ' - | sed 's/ $//; s/ /: /'; }
@@ -33,12 +34,21 @@ run_log "$T/steps.log" -1.116759 -1.85238818 -1.13728383 33 31
 run_log "$T/evals.log" -1.116759 -1.85238818 -1.13728383 41 30
 run_log "$T/two.log" -1.116759 -1.85 -1.1348
 run_log "$T/one.log" -1.116759 -1.85 -1.1348
-run_log "$T/two.log" -7.861865 -1.077 -7.8810 9 8 ' + frozen core'
+run_log "$T/two.log" -7.861865 -1.077 -7.8810 9 8 ' + frozen core' '-7.882097 Ha'
 : > "$T/quiet.log"
 
 check "a good run passes" "$(verdict "$T/good.log" exact)" "ok"
 check "another Hartree-Fock energy fails" "$(verdict "$T/hf.log" exact)" "fail: Hartree-Fock energy -1.117000, PySCF alone gives -1.116759"
 check "an energy below the exact one fails" "$(verdict "$T/below.log" exact)" "fail: total energy -1.14489566 lies below the exact energy -1.13728380"
+run_log "$T/excited.log" -1.116759 -1.85238818 -1.13728383 33 30 '' '-1.106284 Ha'
+check "another exact energy fails" "$(verdict "$T/excited.log" exact)" "fail: exact energy -1.106284, PySCF alone gives -1.137284"
+run_log "$T/unknown.log" -1.116759 -1.85238818 -1.13728383 33 30 '' 'not available, the problem is too large or did not converge.'
+check "a run without its exact energy fails" "$(verdict "$T/unknown.log" exact)" "fail: exact energy not available, PySCF alone gives -1.137284"
+check "too large for an exact energy passes" "$(verdict "$T/unknown.log" large)" "ok"
+grep -v 'Exact energy' "$T/good.log" > "$T/silent.log"
+check "a run that does not log its exact energy fails" "$(verdict "$T/silent.log" exact)" "fail: 0 exact energies in the log for 1 molecules"
+cp "$T/below.log" "$T/admitted.log"; echo 'x - WARNING - Outcome: invalid, the final state lies below the exact energy' >> "$T/admitted.log"
+check "an energy below the exact one passes when the run says so" "$(verdict "$T/admitted.log" exact)" "ok"
 check "a sampled run has a margin" "$(verdict "$T/below.log" sampled)" "ok"
 check "too many steps fail" "$(verdict "$T/steps.log" exact)" "fail: 31 steps, the limit was 30"
 check "too many evaluations fail" "$(verdict "$T/evals.log" exact)" "fail: 41 evaluations, the limit was 40"

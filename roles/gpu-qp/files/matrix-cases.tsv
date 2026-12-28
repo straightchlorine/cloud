@@ -354,3 +354,4 @@ cross-oh-frozen	cross	OH-	--ansatz ExcitationPreserving --freeze-core --init-str
 cross-oh-full	cross	OH-	--ansatz ExcitationPreserving --no-freeze-core --init-strategy hf --ansatz-reps 1 --max-steps 1 --seed 1	0	Analytic-gradient statevector path	10	an anion				max:hf+0.001
 cross-beh-frozen	cross	BeH	--ansatz ExcitationPreserving --freeze-core --init-strategy hf --ansatz-reps 1 --max-steps 1 --seed 1	0	Analytic-gradient statevector path	10	one unpaired electron				max:hf+0.001
 cross-beh-full	cross	BeH	--ansatz ExcitationPreserving --no-freeze-core --init-strategy hf --ansatz-reps 1 --max-steps 1 --seed 1	0	Analytic-gradient statevector path	10	one unpaired electron				max:hf+0.001
+cross-ion-drift	cross	H3+	--ansatz EfficientSU2 --ansatz-reps 3 --seed 4	0	Outcome: invalid	20	gains an electron, and the run has to say so
