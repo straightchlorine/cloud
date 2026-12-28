@@ -49,7 +49,15 @@ grep -v 'Exact energy' "$T/good.log" > "$T/silent.log"
 check "a run that does not log its exact energy fails" "$(verdict "$T/silent.log" exact)" "fail: 0 exact energies in the log for 1 molecules"
 cp "$T/below.log" "$T/admitted.log"; echo 'x - WARNING - Outcome: invalid, the final state lies below the exact energy' >> "$T/admitted.log"
 check "an energy below the exact one passes when the run says so" "$(verdict "$T/admitted.log" exact)" "ok"
+run_log "$T/both.log" -1.116759 -1.86 -1.14489566
+echo 'x - WARNING - Outcome: invalid, the final state lies below the exact energy' >> "$T/both.log"
+run_log "$T/both.log" -7.861865 -1.08 -7.8900 9 8 ' + frozen core' '-7.882097 Ha'
+check "one admission does not excuse a second molecule" "$(verdict "$T/both.log" two)" "fail: total energy -1.14489566 lies below the exact energy -1.13728380"
+run_log "$T/slightly.log" -1.116759 -1.852391 -1.13728680
+check "3 microhartree below the exact energy fail" "$(verdict "$T/slightly.log" exact)" "fail: total energy -1.13728680 lies below the exact energy -1.13728380"
 check "a sampled run has a margin" "$(verdict "$T/below.log" sampled)" "ok"
+run_log "$T/far.log" -1.116759 -2.07 -1.34800000
+check "a sampled run beyond its margin fails" "$(verdict "$T/far.log" sampled)" "fail: total energy -1.34800000 lies below the exact energy -1.13728380"
 check "too many steps fail" "$(verdict "$T/steps.log" exact)" "fail: 31 steps, the limit was 30"
 check "too many evaluations fail" "$(verdict "$T/evals.log" exact)" "fail: 41 evaluations, the limit was 40"
 check "every molecule is checked, frozen core included" "$(verdict "$T/two.log" two)" "ok"

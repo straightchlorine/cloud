@@ -1770,12 +1770,15 @@ cmd_test() {
     -m "${expr:+($expr) and }not integration" >>"$log" 2>&1 || rc1=$?
   # Tests that start containers share the host's Docker and ports, and broke each other in parallel: one at a time. They
   # get the Docker socket and the host's network, so a broker they start is reachable on localhost.
+  # Without testcontainers' clean-up container: under userns-remap it may not use the socket and ends at once. The tests
+  # stop their containers themselves.
   if [ "$rc1" -ne 4 ] && [[ $expr != *"not integration"* ]] && container_tests ${pargs[@]+"${pargs[@]}"}; then
     rc2=0
     echo "==== container tests, one at a time ====" >>"$log"
     run_pytest "$mode" "$jobs" --network host --group-add "$(stat -c %g /var/run/docker.sock 2>/dev/null || echo 0)" \
       -v /var/run/docker.sock:/var/run/docker.sock \
       -e TESTCONTAINERS_HOST_OVERRIDE=localhost -e TESTCONTAINERS_CONNECTION_MODE=docker_host \
+      -e TESTCONTAINERS_RYUK_DISABLED=true \
       -- --tb=short --no-header ${pargs[@]+"${pargs[@]}"} -m "${expr:+($expr) and }integration" -n 0 >>"$log" 2>&1 || rc2=$?
   fi
 
