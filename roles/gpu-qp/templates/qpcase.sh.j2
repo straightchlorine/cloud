@@ -5,9 +5,9 @@
 # calling user's uid, its gen/ and run_configs/ in a private work directory.
 # Called by `gpu-qp matrix`; usable by hand too.
 #
-# usage: qpcase.sh <log-file> <work-dir> <H2|LiH|BeH2|NH3|ALL|NONE> [SOLVER-ARG]...
+# usage: qpcase.sh <log-file> <work-dir> <H2|LiH|BeH2|NH3|H3+|OH-|BeH|ALL|NONE> [SOLVER-ARG]...
 #   H2, LiH   molecule 0 / 1 of the stack's rendered data/molecules.json
-#   BeH2, NH3 molecule 3 / 5 of the checkout's data/molecules.thesis.json, seen at /thesis/ in the container
+#   BeH2, NH3, H3+, OH-, BeH   from the checkout's data/ directory, seen at /checkout/ in the container
 #   ALL       every molecule of data/molecules.json
 #   NONE      no input file selection (the case brings its own)
 # QPCASE_NEEDS_DIR=<work dir of an earlier case>: its run_configs/*.json is copied into this case's run_configs/, and
@@ -26,15 +26,15 @@ SOURCE="{{ gpu_qp_source_path }}"
 COMPOSE_FILE="$STACK_HOME/docker-compose.yml"
 SERVICE="quantum-pipeline-gpu"
 CONTAINER_ROOT="/usr/src/quantum_pipeline"
-# Where the checkout's thesis molecules appear in the container. Not under $CONTAINER_ROOT/data: the stack mounts that
+# Where the checkout's data/ appears in the container. Not under $CONTAINER_ROOT/data: the stack mounts that
 # directory read-only from the host, and runc cannot create the mount point of a file inside it ("create mountpoint
 # ... read-only file system"), which failed every case.
-THESIS_IN_CONTAINER="/thesis/molecules.thesis.json"
+CHECKOUT_DATA="/checkout"
 # The limit of one case in seconds; GPU_QP_CASE_TIMEOUT overrides it (for testing the timeout path).
 CASE_TIMEOUT="${GPU_QP_CASE_TIMEOUT:-600}"
 
 if [ $# -lt 3 ]; then
-  echo "usage: qpcase.sh <log-file> <work-dir> <H2|LiH|BeH2|NH3|ALL|NONE> [SOLVER-ARG]..." >&2
+  echo "usage: qpcase.sh <log-file> <work-dir> <H2|LiH|BeH2|NH3|H3+|OH-|BeH|ALL|NONE> [SOLVER-ARG]..." >&2
   exit 2
 fi
 log=$1
@@ -42,23 +42,26 @@ work=$2
 molecule=$3
 shift 3
 
-thesis=false
+checkout=true
 case "$molecule" in
-  H2)   selection=(-f data/molecules.json --molecule-index 0) ;;
-  LiH)  selection=(-f data/molecules.json --molecule-index 1) ;;
-  BeH2) selection=(-f "$THESIS_IN_CONTAINER" --molecule-index 3); thesis=true ;;
-  NH3)  selection=(-f "$THESIS_IN_CONTAINER" --molecule-index 5); thesis=true ;;
-  ALL)  selection=(-f data/molecules.json) ;;
-  NONE) selection=() ;;
+  H2)   selection=(-f data/molecules.json --molecule-index 0); checkout=false ;;
+  LiH)  selection=(-f data/molecules.json --molecule-index 1); checkout=false ;;
+  BeH2) selection=(-f "$CHECKOUT_DATA/molecules.thesis.json" --molecule-index 3) ;;
+  NH3)  selection=(-f "$CHECKOUT_DATA/molecules.thesis.json" --molecule-index 5) ;;
+  H3+)  selection=(-f "$CHECKOUT_DATA/molecules.grid.json" --molecule-index 1) ;;
+  OH-)  selection=(-f "$CHECKOUT_DATA/molecules.grid.json" --molecule-index 5) ;;
+  BeH)  selection=(-f "$CHECKOUT_DATA/molecules.json" --molecule-index 4) ;;
+  ALL)  selection=(-f data/molecules.json); checkout=false ;;
+  NONE) selection=(); checkout=false ;;
   *) echo "qpcase.sh: unknown molecule $molecule" >&2; exit 2 ;;
 esac
 
 mkdir -p "$work/run_configs"
 
-# The thesis molecules come from the checkout, read-only, and only for the cases that use them.
+# The checkout's data/, read-only, and only for the cases that use it.
 mounts=()
-if [ "$thesis" = true ] && [ -f "$SOURCE/data/molecules.thesis.json" ]; then
-  mounts=(-v "$SOURCE/data/molecules.thesis.json:$THESIS_IN_CONTAINER:ro")
+if [ "$checkout" = true ] && [ -d "$SOURCE/data" ]; then
+  mounts=(-v "$SOURCE/data:$CHECKOUT_DATA:ro")
 fi
 
 # A case that loads a configuration an earlier case dumped.

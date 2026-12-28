@@ -1,9 +1,9 @@
 """The numbers behind `gpu-qp matrix`: what every case should give, and whether it did.
 
-matrix.py probe CASES STACK_MOLECULES THESIS_MOLECULES > facts.json
+matrix.py probe CASES STACK_MOLECULES CHECKOUT_DATA > facts.json
     Runs inside the GPU image. For every case that should succeed: the exact and the Hartree-Fock
     energy of its molecules, computed with PySCF alone, and the limits it was given. Also the
-    options and option values of the CLI that no case uses.
+    options, option values and pairs of ansatz and basis set that no case uses.
 matrix.py missing FACTS
     Runs on the host. Prints those options; exit 1 when there are any.
 matrix.py compare OLD NEW CASES
@@ -23,7 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
-from itertools import pairwise
+from itertools import pairwise, product
 from math import comb, sqrt
 from pathlib import Path
 
@@ -113,21 +113,30 @@ def unused_options(parser, cases):
     return missing
 
 
-def probe(cases_path, stack_path, thesis_path):
+def probe(cases_path, stack_path, checkout_data):
     from quantum_pipeline.configs.parsing.argparser import QuantumPipelineArgParser
 
     parser = QuantumPipelineArgParser().parser
     cases = read_cases(cases_path)
     stack = json.loads(read(stack_path))
-    thesis = json.loads(read(thesis_path))
-    molecules = {"H2": stack[:1], "LiH": stack[1:2], "BeH2": thesis[3:4], "NH3": thesis[5:6], "ALL": stack}
+    molecules = {"H2": stack[:1], "LiH": stack[1:2], "ALL": stack}
+    # as in qpcase.sh
+    for name, file, index in (
+        ("BeH2", "molecules.thesis.json", 3),
+        ("NH3", "molecules.thesis.json", 5),
+        ("H3+", "molecules.grid.json", 1),
+        ("OH-", "molecules.grid.json", 5),
+        ("BeH", "molecules.json", 4),
+    ):
+        molecules[name] = [json.loads(read(os.path.join(checkout_data, file)))[index]]
 
-    facts, known = {}, {}
+    facts, known, circuits = {}, {}, set()
     for case in cases:
         # a loaded configuration replaces what the arguments say
         if case["expect_exit"] != "0" or "--load" in case["args"] or case["molecule"] not in molecules:
             continue
         args = parser.parse_args(["--file", "x", *case["args"].split()])
+        circuits.add((args.ansatz_type, args.basis))
         chosen = molecules[case["molecule"]]
         if args.molecule_index is not None:
             chosen = stack[args.molecule_index : args.molecule_index + 1]
@@ -146,7 +155,13 @@ def probe(cases_path, stack_path, thesis_path):
             "max_evaluations": args.max_evaluations,
         }
 
-    json.dump({"missing": unused_options(parser, cases), "cases": facts}, sys.stdout)
+    choices = {action.dest: action.choices for action in parser._actions}
+    missing = unused_options(parser, cases) + [
+        f"--ansatz {ansatz} --basis {basis}"
+        for ansatz, basis in product(choices["ansatz_type"], choices["basis"])
+        if (ansatz, basis) not in circuits
+    ]
+    json.dump({"missing": missing, "cases": facts}, sys.stdout)
 
 
 # --- on the host ------------------------------------------------------------
@@ -196,9 +211,19 @@ def check_energy(text, expected, log):
             return "fail", f"best energy {mine}, the other run has {theirs}"
         return "ok", ""
 
+    if above := re.fullmatch(rf"max:hf\+({NUMBER})", expected):
+        # check_physics compares the Hartree-Fock energy itself, and keeps the total above the exact one
+        hartree_fock, totals = re.findall(HF_LINE, text), re.findall(TOTAL_LINE, text)
+        if not hartree_fock or not totals:
+            return "fail", "no Hartree-Fock or total energy in the log"
+        gap = float(totals[-1]) - float(hartree_fock[-1])
+        if gap > float(above[1]):
+            return "fail", f"total energy {float(totals[-1]):.8f} is {gap:.6f} Ha above Hartree-Fock"
+        return "ok", ""
+
     spec = re.fullmatch(rf"(total:)?\s*({NUMBER})\s*(?:\+-|\+/-|±)\s*({NUMBER})", expected)
     if not spec:
-        return "fail", f"expect_energy {expected!r} is not VALUE+-TOL, total:VALUE+-TOL or same:CASE"
+        return "fail", f"expect_energy {expected!r} is not VALUE+-TOL, total:VALUE+-TOL, max:hf+TOL or same:CASE"
 
     found = re.findall(TOTAL_LINE if spec.group(1) else BEST_LINE, text)
     if not found:

@@ -51,6 +51,10 @@ check "energy: inside" "$(verdict "$T/good.log" exact 'total:-1.1372838+-0.00000
 check "energy: outside" "$(verdict "$T/good.log" exact 'total:-1.1372+-0.00001')" "fail: energy -1.13728383 is not within 1e-05 of -1.13720000"
 check "energy: frozen core line" "$(verdict "$T/two.log" two 'total:-7.881+-0.0001')" "ok"
 check "energy: malformed" "$(verdict "$T/good.log" exact 'abc' | cut -c1-29)" "fail: expect_energy 'abc' is "
+check "max:hf: below Hartree-Fock" "$(verdict "$T/good.log" exact max:hf+0.001)" "ok"
+run_log "$T/high.log" -1.116759 -1.8298 -1.1147
+check "max:hf: too far above" "$(verdict "$T/high.log" exact max:hf+0.001)" "fail: total energy -1.11470000 is 0.002059 Ha above Hartree-Fock"
+check "max:hf: no energies in the log" "$(verdict "$T/quiet.log" exact max:hf+0.001)" "fail: no Hartree-Fock or total energy in the log"
 check "same: equal to the last digit" "$(verdict "$T/repeat.log" exact same:good)" "ok"
 check "same: one digit off fails" "$(verdict "$T/other.log" exact same:good | cut -c1-17)" "fail: best energy"
 check "same: the other did not run" "$(verdict "$T/good.log" exact same:nothing | cut -d: -f1)" "env"

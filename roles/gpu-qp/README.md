@@ -119,8 +119,8 @@ molecule args expect_exit expect_substr est_s note`, then four optional ones (a 
 eight-column rows stay valid, and the header need not name them): `expect_file`, `expect_file_grep`, `needs`,
 `expect_energy`.
 
-- **Run:** `molecule` is H2, LiH (the stack's `molecules.json`), BeH2, NH3 (the checkout's
-  `data/molecules.thesis.json`, seen at `/thesis/` in the container, only for those cases), ALL or NONE. Each
+- **Run:** `molecule` is H2, LiH (the stack's `molecules.json`), BeH2, NH3, H3+, OH-, BeH (from the
+  checkout's `data/`, seen at `/checkout/` in the container, only for those cases), ALL or NONE. Each
   case is one container run with a 600 s limit in `gen/matrix-<UTC>/<id>/` (its `gen/` and `run_configs/`) and
   the combined output in `<id>.log`.
 - **Verdict:** `pass` when every expectation set holds, `fail` otherwise, `env` for a host limit (`IBM Quantum
@@ -138,6 +138,7 @@ eight-column rows stay valid, and the header need not name them): `expect_file`,
 - **`expect_energy`:** `VALUE+-TOL` against the last `Best energy: X Ha` line of the log, which is the
   electronic energy (about -1.852 Ha for H2 at STO-3G; the total with nuclear repulsion is -1.137284 Ha), or
   `total:VALUE+-TOL` against the last `Total energy (...): X Ha` line; fails when outside the tolerance or absent.
+  `max:hf+TOL` wants a total energy of at most the run's Hartree-Fock energy plus TOL.
   `same:CASE` wants the best energy of that case to the last digit, for repeated seeds and a `--dump` with its
   `--load`; `env` when that case did not run.
 - **Checked without a column** (`files/matrix.py`), on every case that should succeed: the Hartree-Fock energy equals
@@ -145,8 +146,13 @@ eight-column rows stay valid, and the header need not name them): `expect_file`,
   8 Ha / sqrt(shots)), the step and evaluation limits held. The matrix computes the exact energies in the image
   first, into `facts.json`.
 - **Every option has a case.** The same step compares the case file with the solver's own parser. A full matrix gets a
-  row `every-option`, which fails when an option, or a value of one with a fixed set, is in no case; a run of chosen
+  row `every-option`, which fails when an option, a value of one with a fixed set, or a pair of ansatz and basis
+  set is in no case; a run of chosen
   groups only prints a note. So a new solver option needs a row here.
+- **Group `cross`:** every ansatz with every basis set on H2, on CPU and GPU, and on H3+; ExcitationPreserving on OH-
+  and BeH (one unpaired electron), with and without `--freeze-core`. One optimiser step from Hartree-Fock, so the energy
+  must lie between the exact one and Hartree-Fock + 1 mHa. At cc-pVDZ (20 qubits) one evaluation from a random start:
+  only the Hartree-Fock energy and the lower bound are checked.
 - **Group `exact`:** runs that must reach the exact energy: every optimiser on the analytic path, on Aer and on the
   GPU, every simulation method and transpiler level, a stretched and a frozen-core molecule.
 - **Not covered:** Kafka delivery against a real broker (the `kafka` cases check argument handling and the

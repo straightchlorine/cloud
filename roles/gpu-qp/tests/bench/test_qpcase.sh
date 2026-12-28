@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # qpcase.sh (the matrix case runner) against a fake docker: the timeout path leaves no container behind, a case
-# that ends normally leaves none either, the thesis file is mounted only for the cases that use it, and
+# that ends normally leaves none either, the checkout's data/ is mounted only for the cases that use it, and
 # @CFG@ becomes the path of the configuration an earlier case dumped.
 #   bash tests/bench/test_qpcase.sh
 set -u
@@ -22,7 +22,7 @@ M=$T/work/matrix-t1
 mkdir -p "$M"
 check "normal: exit and no container" "$(run "$M/a.log" "$M/a" H2 --max-steps 3 | cut -d' ' -f1) $(left)" "exit=0 0"
 check "normal: the container has a deterministic name" "$(grep -c -- '--name gpu-qp-case-matrix-t1-a ' "$CASE_STATE/calls")" "1"
-check "normal: H2 mounts no thesis file" "$(grep -c 'molecules.thesis.json' "$CASE_STATE/calls")" "0"
+check "normal: H2 does not mount the checkout" "$(grep -c ':/checkout:ro' "$CASE_STATE/calls")" "0"
 
 # 2. a case that hits its limit: exit 124, the container is stopped and removed, the log says so
 out=$(CASE_HANG=1 GPU_QP_CASE_TIMEOUT=2 run "$M/b.log" "$M/b" H2 --max-steps 3)
@@ -38,10 +38,10 @@ kill -TERM "$(cat "$T/pid")"
 for _ in $(seq 20); do [ "$(left)" = 0 ] && break; sleep 0.2; done
 check "term: no container left" "$(left)" "0"
 
-# 4. the thesis file is mounted at /thesis/ for BeH2 and NH3 only
+# 4. the checkout's data/ is mounted at /checkout/ for the molecules that come from it
 run "$M/d.log" "$M/d" BeH2 --max-steps 3 > /dev/null
-check "BeH2: thesis file mounted outside data/" "$(grep -c -- "$T/src/data/molecules.thesis.json:/thesis/molecules.thesis.json:ro" "$CASE_STATE/calls")" "1"
-check "BeH2: selected through /thesis/" "$(grep -c -- '-f /thesis/molecules.thesis.json --molecule-index 3' "$CASE_STATE/calls")" "1"
+check "BeH2: the checkout is mounted outside data/" "$(grep -c -- "$T/src/data:/checkout:ro" "$CASE_STATE/calls")" "1"
+check "BeH2: selected through /checkout/" "$(grep -c -- '-f /checkout/molecules.thesis.json --molecule-index 3' "$CASE_STATE/calls")" "1"
 
 # 5. @CFG@ is the path, inside the container, of the configuration the needed case dumped
 mkdir -p "$M/e0/run_configs"

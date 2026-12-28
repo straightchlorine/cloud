@@ -67,7 +67,7 @@ VERIFY_STEPS=(
   "check"
   "matrix --jobs 3"
   "build --cpu"
-  "matrix --cpu --jobs 3 --group exact --group input --group io --group config"
+  "matrix --cpu --jobs 3 --group exact --group cross --group input --group io --group config"
 )
 # The dev environment of `gpu-qp test`, `gate` and `py`: image, Python base, pdm version, default parallelism.
 DEV_IMAGE="{{ gpu_qp_dev_image }}"
@@ -265,12 +265,13 @@ The case file $MATRIX_CASES holds $(matrix_total) cases, one row each, tab separ
   needs             an earlier case id: it runs first, also under --only; its run_configs/*.json is copied into this
                     case and @CFG@ in args becomes its path in the container (a --dump, then a --load)
   expect_energy     VALUE+-TOL checked against the last 'Best energy: X Ha' line of the log (the electronic energy);
-                    total:VALUE+-TOL against the last 'Total energy (...): X Ha' line; same:CASE wants the best energy
-                    of that case to the last digit (env when it did not run)
+                    total:VALUE+-TOL against the last 'Total energy (...): X Ha' line; max:hf+TOL wants a total energy
+                    of at most the Hartree-Fock energy of the run plus TOL; same:CASE wants the best energy of that
+                    case to the last digit (env when it did not run)
 Checked on every case that should succeed, without a column: the Hartree-Fock energy equals the one PySCF gives on its
 own, no energy lies below the exact one (sampled runs get a margin), the step and evaluation limits held. The exact
 energies are computed in the image at the start (facts.json). A full matrix also fails when an option of the solver, or
-a value of one, is in no case (row every-option).
+a value of one, or a pair of ansatz and basis set, is in no case (row every-option).
 The matrix stops after the first case when the host cannot create the container at all (it would fail every case).
 Leftovers: it refuses to start while containers of another gpu-qp command are still running (they distort
 every timing) and lists them with their age; stop them with gpu-qp reap, or add --force to go on.
@@ -1007,8 +1008,8 @@ matrix_probe() {
     -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib \
     -v "$MATRIX_TOOL:/probe/matrix.py:ro" -v "$MATRIX_CASES:/probe/cases.tsv:ro" \
     -v "$STACK_HOME/data/molecules.json:/probe/stack.json:ro" \
-    -v "$SOURCE/data/molecules.thesis.json:/probe/thesis.json:ro" \
-    --entrypoint python "$IMAGE" /probe/matrix.py probe /probe/cases.tsv /probe/stack.json /probe/thesis.json \
+    -v "$SOURCE/data:/probe/data:ro" \
+    --entrypoint python "$IMAGE" /probe/matrix.py probe /probe/cases.tsv /probe/stack.json /probe/data \
     >"$1/facts.json" 2>"$1/probe.log"
 }
 

@@ -204,13 +204,13 @@ q matrix > /dev/null 2>&1; check "matrix: the service's own image" "$(q log matr
 q matrix --jobs 2 > /dev/null 2>&1; check "matrix --jobs: the log shows all shares" "$(q log matrix | grep -E '^[0-9]+ cases')" "4 cases: 4 pass, 0 fail, 0 env, 0 info"
 
 # 12d. verify: the steps in order, a table, kept results and what changed
-printf 'id\tgroup\tmolecule\targs\texpect_exit\texpect_substr\test_s\tnote\nc1\texact\tH2\t--x\t0\t\t1\t\nc2\tinput\tH2\t--x\t0\t\t1\t\nc3\tio\tH2\t--x\t0\t\t1\t\nc4\tconfig\tH2\t--x\t0\t\t1\t\n' > "$T/matrix-cases.tsv"
+printf 'id\tgroup\tmolecule\targs\texpect_exit\texpect_substr\test_s\tnote\nc1\texact\tH2\t--x\t0\t\t1\t\nc2\tinput\tH2\t--x\t0\t\t1\t\nc3\tio\tH2\t--x\t0\t\t1\t\nc4\tconfig\tH2\t--x\t0\t\t1\t\nc5\tcross\tH2\t--x\t0\t\t1\t\n' > "$T/matrix-cases.tsv"
 out=$("$QP_TREE" | q verify 2> /dev/null); rc=$?
 check "verify: a failed build only drops what needs the image" "$rc $(sed -n '/^=== result/,$p' <<< "$out" | grep -cE '^  (check|matrix --jobs 3|matrix --cpu .*) +skipped')" "1 3"
 sleep 1 # a result folder is named after the second it starts in
 mkdir docker; echo "FROM scratch" | tee docker/Dockerfile.cpu > docker/Dockerfile.gpu
 out=$("$QP_TREE" | q verify 2> /dev/null); rc=$?
-check "verify: steps in order" "$(grep '^=== ' <<< "$out" | paste -sd'|' -)" "=== gate|=== test|=== pythons|=== pythons --newest|=== sync --build|=== check|=== matrix --jobs 3|=== build --cpu|=== matrix --cpu --jobs 3 --group exact --group input --group io --group config|=== result"
+check "verify: steps in order" "$(grep '^=== ' <<< "$out" | paste -sd'|' -)" "=== gate|=== test|=== pythons|=== pythons --newest|=== sync --build|=== check|=== matrix --jobs 3|=== build --cpu|=== matrix --cpu --jobs 3 --group exact --group cross --group input --group io --group config|=== result"
 new=$(find "$T/verify" -mindepth 1 -maxdepth 1 -name '2*' | sort | tail -n 1)
 check "verify: results are kept" "$(find "$new" -maxdepth 1 \( -name '*.tsv' -o -name result.txt \) -printf '%f\n' | sort | paste -sd' ' -) $(grep -c . "$new/pythons.tsv")" "matrix-cpu.tsv matrix.tsv pythons.tsv result.txt steps.tsv 5"
 check "verify: compared with the run before" "$(grep -c '^compared with 2.*: [0-9]* changes' <<< "$out") $(grep -c '^  sync --build: result FAILED -> ok' <<< "$out")" "1 1"
