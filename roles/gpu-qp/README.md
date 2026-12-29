@@ -151,7 +151,8 @@ eight-column rows stay valid, and the header need not name them): `expect_file`,
   groups only prints a note. So a new solver option needs a row here.
 - **Group `cross`:** every ansatz with every basis set on H2, on CPU and GPU, and on H3+; ExcitationPreserving on OH-
   and BeH (one unpaired electron), with and without `--freeze-core`. One optimiser step from Hartree-Fock, so the energy
-  must lie between the exact one and Hartree-Fock + 1 mHa. At cc-pVDZ (20 qubits) one evaluation from a random start:
+  must lie between the exact one and Hartree-Fock + 1 mHa. At cc-pVDZ (20 qubits) one evaluation, from a random
+  start or, for ExcitationPreserving, from Hartree-Fock plus a push of 0.5:
   only the Hartree-Fock energy and the lower bound are checked.
 - **Group `exact`:** runs that must reach the exact energy: every optimiser on the analytic path, on Aer and on the
   GPU, every simulation method and transpiler level, a stretched and a frozen-core molecule.

@@ -90,6 +90,7 @@ COMPOSE=(docker compose -p ml --env-file "$ROOT/.env"
   -f "$OVERRIDE"
   --profile batch)
 
+# From 3.5.0 on --init-strategy hf starts exactly at Hartree-Fock: phases H and C2H do not compare with older runs.
 COMMON=(--file data/molecules.thesis.json --basis "$BASIS" --ansatz EfficientSU2
   --ansatz-reps 2 --optimizer L-BFGS-B --init-strategy "$INIT" "${BUDGET[@]}"
   --kafka --log-level DEBUG --dump --enable-performance-monitoring
